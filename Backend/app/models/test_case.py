@@ -35,6 +35,7 @@ class TestCase(Base):
     python_code = Column(Text, nullable=False, default="")  # empty before generation
     page_object_code = Column(Text, nullable=True)
     approved_at = Column(Text, nullable=True)  # case-plan approval timestamp
+    declined_at = Column(Text, nullable=True)  # tester rejected this proposal
     created_at = Column(Text, nullable=False)  # UTC ISO 8601
 
     snapshot = relationship("Snapshot", back_populates="test_cases")

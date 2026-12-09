@@ -250,6 +250,7 @@ Still required for Phase 2: an `execute` job type, filesystem/command/network re
 | `python_code` | TEXT | Default `""` |
 | `page_object_code` | TEXT | Nullable |
 | `approved_at` | TEXT | Nullable; Gate 1 |
+| `declined_at` | TEXT | Nullable; tester rejected the proposal |
 | `created_at` | TEXT | UTC |
 
 `UNIQUE (logical_case_id, version_no)`.

@@ -4,7 +4,7 @@ from fastapi.responses import JSONResponse
 
 from app.core.config import settings
 from app.core.exceptions import AppError
-from app.routers import auth, llm, snapshots, websites
+from app.routers import auth, llm, snapshots, test_cases, websites
 
 app = FastAPI(title="Web Testing Assistant")
 
@@ -35,3 +35,4 @@ app.include_router(auth.router)
 app.include_router(websites.router)
 app.include_router(snapshots.router)
 app.include_router(llm.router)
+app.include_router(test_cases.router)

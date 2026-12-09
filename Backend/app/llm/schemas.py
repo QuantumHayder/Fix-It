@@ -20,3 +20,16 @@ class InspectionSummary(BaseModel):
     suggested_actions: list[NextAction]
     # things the model could not know from the page; the tester must answer them
     questions_for_tester: list[str]
+
+
+class GeneratedCase(BaseModel):
+    purpose: str  # short title, e.g. "Log in with valid credentials"
+    element_ids: list[int]  # observed elements this case uses
+    steps: list[str]  # ordered, human-readable actions
+    expected_result: str
+    gherkin: str  # one Feature with one Scenario
+
+
+class GeneratedCases(BaseModel):
+    cases: list[GeneratedCase]
+    questions_for_tester: list[str]

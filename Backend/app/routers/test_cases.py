@@ -1,0 +1,52 @@
+from fastapi import APIRouter, Depends, status
+from sqlalchemy.orm import Session
+
+from app.db.session import get_db
+from app.models.user import User
+from app.routers.dependencies import get_current_user
+from app.schemas.test_case import GenerateCasesRequest, GenerateCasesResponse, TestCaseResponse
+from app.services import test_case_service
+
+router = APIRouter(tags=["test cases"])
+
+
+@router.get("/snapshots/{snapshot_id}/test-cases", response_model=list[TestCaseResponse])
+def list_test_cases(
+    snapshot_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    return test_case_service.list_cases(db, current_user, snapshot_id)
+
+
+@router.post(
+    "/snapshots/{snapshot_id}/test-cases/generate",
+    response_model=GenerateCasesResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def generate_test_cases(
+    snapshot_id: int,
+    data: GenerateCasesRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    # Runs the local model, so this request can take a while
+    return test_case_service.generate_cases(db, current_user, snapshot_id, data.model)
+
+
+@router.post("/test-cases/{case_id}/approve", response_model=TestCaseResponse)
+def approve_test_case(
+    case_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    return test_case_service.approve_case(db, current_user, case_id)
+
+
+@router.post("/test-cases/{case_id}/decline", response_model=TestCaseResponse)
+def decline_test_case(
+    case_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    return test_case_service.decline_case(db, current_user, case_id)

@@ -41,11 +41,8 @@ def element_for_prompt(el: Element) -> dict:
     }
 
 
-def build_inspection_messages(
-    snapshot: Snapshot, elements: list[Element], guidelines: str
-) -> list[dict]:
-    system = load_prompt("inspect").replace("{{guidelines}}", guidelines)
-
+def _scope_text(snapshot: Snapshot, elements: list[Element]) -> str:
+    """Goal, requirements and observed elements: the part every prompt shares."""
     requirements = json.loads(snapshot.confirmed_requirements or "[]")
     if requirements:
         requirements_text = "\n".join(f"- {r['id']}: {r['text']}" for r in requirements)
@@ -60,7 +57,7 @@ def build_inspection_messages(
     first_context = json.loads(shown[0].page_context) if shown else {}
     page_title = first_context.get("page_title", "")
 
-    user = (
+    return (
         f"TEST TYPE: {snapshot.test_type}\n"
         f"TESTER GOAL: {snapshot.test_goal}\n"
         f"CONFIRMED REQUIREMENTS:\n{requirements_text}\n\n"
@@ -69,7 +66,47 @@ def build_inspection_messages(
         "<<<PAGE_DATA\n"
         f"{json.dumps([element_for_prompt(e) for e in shown], indent=1)}\n"
         "PAGE_DATA>>>\n\n"
-        "Summarize these elements and suggest the next testing actions for the goal."
+    )
+
+
+def build_inspection_messages(
+    snapshot: Snapshot, elements: list[Element], guidelines: str
+) -> list[dict]:
+    system = load_prompt("inspect").replace("{{guidelines}}", guidelines)
+    user = (
+        _scope_text(snapshot, elements)
+        + "Summarize these elements and suggest the next testing actions for the goal."
+    )
+
+    return [
+        {"role": "system", "content": system},
+        {"role": "user", "content": user},
+    ]
+
+
+def build_case_messages(
+    snapshot: Snapshot,
+    elements: list[Element],
+    guidelines: str,
+    max_cases: int,
+    reviewed: list[dict],
+) -> list[dict]:
+    """reviewed = earlier cases of this snapshot: [{"purpose": ..., "status": ...}]"""
+    system = (
+        load_prompt("generate_cases")
+        .replace("{{guidelines}}", guidelines)
+        .replace("{{max_cases}}", str(max_cases))
+    )
+
+    if reviewed:
+        reviewed_text = "\n".join(f"- {c['purpose']} ({c['status']})" for c in reviewed)
+    else:
+        reviewed_text = "(none)"
+
+    user = (
+        _scope_text(snapshot, elements)
+        + f"PREVIOUSLY REVIEWED CASES:\n{reviewed_text}\n\n"
+        + "Propose test cases for the goal, each with its Gherkin scenario."
     )
 
     return [

@@ -11,6 +11,7 @@
     "test:websites": "tsx --test tests/websites.test.ts",
     "test:snapshots": "tsx --test tests/snapshots.test.ts",
     "test:llm": "tsx --test tests/llm.test.ts",
+    "test:test-cases": "tsx --test tests/test-cases.test.ts",
     "test": "tsx --test tests/*.test.ts"
   },
   "dependencies": {

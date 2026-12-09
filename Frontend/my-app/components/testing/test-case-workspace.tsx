@@ -1,0 +1,187 @@
+"use client";
+
+import Link from "next/link";
+import { useParams } from "next/navigation";
+import { useState } from "react";
+import ModelSelector from "@/components/chat/model-selector";
+import LlmUsagePanel from "@/components/llm/llm-usage-panel";
+import TestCaseCard from "@/components/testing/test-case-card";
+import { useSnapshot } from "@/hooks/api/use-snapshots";
+import { useGenerateTestCases, useReviewTestCase, useTestCases } from "@/hooks/api/use-test-cases";
+import { formatDuration, formatTokens } from "@/lib/formatters";
+import type { SnapshotDetail } from "@/lib/snapshots";
+import { countByStatus } from "@/lib/test-cases";
+
+// Loads the snapshot from the URL, then shows the case review screen.
+export default function TestCaseWorkspace() {
+  const params = useParams<{ websiteId: string; snapshotId: string }>();
+  const websiteId = Number(params.websiteId);
+  const snapshotId = Number(params.snapshotId);
+  const snapshotQuery = useSnapshot(snapshotId);
+
+  if (!Number.isInteger(snapshotId) || snapshotId <= 0) {
+    return <p role="alert" className="text-red-700">This test case link is not valid.</p>;
+  }
+  if (snapshotQuery.isPending) {
+    return <p className="text-sm text-hero-muted">Loading inspection…</p>;
+  }
+  if (snapshotQuery.error) {
+    return <p role="alert" className="text-red-700">{snapshotQuery.error.message}</p>;
+  }
+  // the snapshot must belong to the website in the URL
+  if (snapshotQuery.data.websiteId !== websiteId) {
+    return <p role="alert" className="text-red-700">Snapshot not found for this website.</p>;
+  }
+
+  return <CaseReview key={snapshotQuery.data.id} snapshot={snapshotQuery.data} />;
+}
+
+function CaseReview({ snapshot }: { snapshot: SnapshotDetail }) {
+  const casesQuery = useTestCases(snapshot.id);
+  const generateMutation = useGenerateTestCases(snapshot.id);
+  const reviewMutation = useReviewTestCase(snapshot.id);
+  const [model, setModel] = useState("");
+
+  const inspectHref = `/websites/${snapshot.websiteId}/snapshots/${snapshot.id}/inspect`;
+
+  // element id -> name, so the cases show names the tester recognizes
+  const names = new Map(snapshot.elements.map((el) => [el.id, el.displayName]));
+  const nameOf = (id: number) => (names.get(id) ?? "element") + " (#" + id + ")";
+
+  const cases = casesQuery.data ?? [];
+  const counts = countByStatus(cases);
+  const result = generateMutation.data;
+  // the backend only generates a new batch once every proposal is reviewed
+  const canGenerate = snapshot.hasScope && counts.proposed === 0 && !generateMutation.isPending;
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <Link href={inspectHref} className="site-link rounded text-sm text-hero-blue underline underline-offset-4">
+          ← Back to inspection
+        </Link>
+        <h1 className="mt-2 text-2xl font-semibold text-hero">Test cases · Inspection #{snapshot.id}</h1>
+        <p className="mt-1 break-all text-sm text-hero-muted">
+          {snapshot.pageUrl} · {snapshot.testType ?? "no test type"} test · {snapshot.selectedElementIds.length} selected elements
+        </p>
+        {snapshot.testGoal && <p className="mt-1 text-sm text-hero">Goal: {snapshot.testGoal}</p>}
+      </div>
+
+      {!snapshot.hasScope ? (
+        <p className="rounded-3xl border border-dashed border-hero/20 p-6 text-sm text-hero-muted">
+          Save the scope (elements, test type and goal) on the{" "}
+          <Link href={inspectHref} className="text-hero-blue underline underline-offset-4">inspection page</Link>{" "}
+          before generating test cases.
+        </p>
+      ) : (
+        <section className="rounded-3xl border border-hero/10 bg-white p-6 shadow-sm">
+          <h2 className="text-lg font-semibold text-hero">Generate test cases</h2>
+          <p className="mt-1 text-sm text-hero-muted">
+            The local model proposes test cases with Gherkin scenarios, using only the selected elements and your requirements.
+            Approve or decline each proposal.
+          </p>
+
+          <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-end">
+            <div className="flex-1">
+              <ModelSelector value={model} onChange={setModel} disabled={generateMutation.isPending} />
+            </div>
+            <button
+              type="button"
+              disabled={!canGenerate}
+              onClick={() => generateMutation.mutate(model || null)}
+              className="site-link rounded-full bg-hero px-6 py-2.5 font-medium text-site-surface transition-colors hover:bg-hero-blue disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {generateMutation.isPending ? "Generating…" : cases.length > 0 ? "Generate more cases" : "Generate test cases"}
+            </button>
+          </div>
+
+          {counts.proposed > 0 && !generateMutation.isPending && (
+            <p className="mt-3 text-sm text-hero-muted">
+              Review the {counts.proposed} waiting proposal{counts.proposed === 1 ? "" : "s"} before generating more.
+            </p>
+          )}
+
+          {generateMutation.isPending && (
+            <p role="status" className="mt-3 text-sm text-hero-muted">
+              Waiting for the model. This can take a minute, longer on the first call while the model loads.
+            </p>
+          )}
+
+          {generateMutation.error && (
+            <p role="alert" className="mt-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
+              {generateMutation.error.message}
+            </p>
+          )}
+
+          {result && (
+            <div className="mt-4 space-y-3 text-sm">
+              <p className="rounded-xl bg-hero/5 px-4 py-2 text-xs text-hero-muted">
+                {result.cases.length} new case{result.cases.length === 1 ? "" : "s"} · {result.call.modelName} ·{" "}
+                {formatTokens(result.call.inputTokens)} in / {formatTokens(result.call.outputTokens)} out tokens
+                ({result.call.tokenCountSource}) · {formatDuration(result.call.durationMs)}
+              </p>
+
+              {result.warnings.length > 0 && (
+                <ul className="space-y-1 rounded-xl border border-hero-orange/30 bg-hero-orange/10 px-4 py-3 text-xs text-hero-orange">
+                  {result.warnings.map((w) => <li key={w}>⚠ {w}</li>)}
+                </ul>
+              )}
+
+              {result.questions.length > 0 && (
+                <div className="rounded-xl border border-hero/10 px-4 py-3">
+                  <h3 className="font-semibold text-hero">Questions for you</h3>
+                  <p className="text-xs text-hero-muted">
+                    The page alone can&apos;t answer these. Decline cases that guess wrong and add the answer to your expected behaviour.
+                  </p>
+                  <ul className="mt-1 list-disc space-y-1 pl-5 text-hero-muted">
+                    {result.questions.map((q) => <li key={q}>{q}</li>)}
+                  </ul>
+                </div>
+              )}
+            </div>
+          )}
+        </section>
+      )}
+
+      <section aria-labelledby="cases-heading" className="space-y-4">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <h2 id="cases-heading" className="text-lg font-semibold text-hero">Proposed test cases</h2>
+          {cases.length > 0 && (
+            <p className="text-sm text-hero-muted">
+              {counts.approved} approved · {counts.declined} declined · {counts.proposed} waiting
+            </p>
+          )}
+        </div>
+
+        {reviewMutation.error && (
+          <p role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
+            {reviewMutation.error.message}
+          </p>
+        )}
+
+        {casesQuery.isPending ? (
+          <p className="text-sm text-hero-muted">Loading test cases…</p>
+        ) : casesQuery.error ? (
+          <p role="alert" className="text-red-700">{casesQuery.error.message}</p>
+        ) : cases.length === 0 ? (
+          <p className="rounded-3xl border border-dashed border-hero/20 p-6 text-sm text-hero-muted">
+            No test cases yet.
+          </p>
+        ) : (
+          cases.map((testCase, i) => (
+            <TestCaseCard
+              key={testCase.id}
+              testCase={testCase}
+              number={i + 1}
+              nameOf={nameOf}
+              pending={reviewMutation.isPending}
+              onDecide={(decision) => reviewMutation.mutate({ caseId: testCase.id, decision })}
+            />
+          ))
+        )}
+      </section>
+
+      <LlmUsagePanel snapshotId={snapshot.id} />
+    </div>
+  );
+}
