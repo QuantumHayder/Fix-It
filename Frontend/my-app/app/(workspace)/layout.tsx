@@ -27,7 +27,8 @@ export default function WorkspaceLayout({ children }: { children: ReactNode }) {
         <Suspense fallback={null}>
           <WebsiteSidebar />
         </Suspense>
-        <main id="main-content" tabIndex={-1} className="flex-1 p-6">
+        {/* min-w-0: wide content (screenshots, code) must not stretch the page */}
+        <main id="main-content" tabIndex={-1} className="min-w-0 flex-1 p-6">
           {children}
         </main>
       </div>

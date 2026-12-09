@@ -5,9 +5,15 @@ import { useParams } from "next/navigation";
 import { useState } from "react";
 import ModelSelector from "@/components/chat/model-selector";
 import LlmUsagePanel from "@/components/llm/llm-usage-panel";
+import RunApproval from "@/components/testing/run-approval";
 import TestCaseCard from "@/components/testing/test-case-card";
 import { useSnapshot } from "@/hooks/api/use-snapshots";
-import { useGenerateTestCases, useReviewTestCase, useTestCases } from "@/hooks/api/use-test-cases";
+import {
+  useGenerateCode,
+  useGenerateTestCases,
+  useReviewTestCase,
+  useTestCases,
+} from "@/hooks/api/use-test-cases";
 import { formatDuration, formatTokens } from "@/lib/formatters";
 import type { SnapshotDetail } from "@/lib/snapshots";
 import { countByStatus } from "@/lib/test-cases";
@@ -53,6 +59,26 @@ function CaseReview({ snapshot }: { snapshot: SnapshotDetail }) {
   const result = generateMutation.data;
   // the backend only generates a new batch once every proposal is reviewed
   const canGenerate = snapshot.hasScope && counts.proposed === 0 && !generateMutation.isPending;
+
+  // approved cases that have no code yet, done one after another (one model at a time)
+  const generateAllMutation = useGenerateCode(snapshot.id);
+  const [progress, setProgress] = useState<string | null>(null);
+  const waitingForCode = cases.filter((c) => c.status === "approved" && !c.hasCode);
+  // approved cases with code can be run (the preview re-checks everything)
+  const runnable = cases.filter((c) => c.status === "approved" && c.hasCode);
+
+  async function generateAllCode() {
+    const todo = [...waitingForCode];
+    for (const [i, testCase] of todo.entries()) {
+      setProgress(`Generating code ${i + 1} of ${todo.length}: ${testCase.purpose}…`);
+      try {
+        await generateAllMutation.mutateAsync({ caseId: testCase.id, model: model || null });
+      } catch {
+        break; // the error is shown below the button
+      }
+    }
+    setProgress(null);
+  }
 
   return (
     <div className="space-y-6">
@@ -153,6 +179,26 @@ function CaseReview({ snapshot }: { snapshot: SnapshotDetail }) {
           )}
         </div>
 
+        {waitingForCode.length > 0 && (
+          <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-hero/10 bg-white px-4 py-3">
+            <button
+              type="button"
+              disabled={progress !== null}
+              onClick={generateAllCode}
+              className="site-link rounded-full bg-hero px-5 py-2 text-sm font-medium text-site-surface transition-colors hover:bg-hero-blue disabled:cursor-wait disabled:opacity-60"
+            >
+              Generate code for all approved cases ({waitingForCode.length})
+            </button>
+            {progress && <p role="status" className="text-sm text-hero-muted">{progress}</p>}
+          </div>
+        )}
+
+        {generateAllMutation.error && (
+          <p role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
+            {generateAllMutation.error.message}
+          </p>
+        )}
+
         {reviewMutation.error && (
           <p role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
             {reviewMutation.error.message}
@@ -170,9 +216,12 @@ function CaseReview({ snapshot }: { snapshot: SnapshotDetail }) {
         ) : (
           cases.map((testCase, i) => (
             <TestCaseCard
-              key={testCase.id}
+              // logical id: a new revision updates the same card instead of remounting it
+              key={testCase.logicalCaseId}
               testCase={testCase}
               number={i + 1}
+              snapshotId={snapshot.id}
+              model={model}
               nameOf={nameOf}
               pending={reviewMutation.isPending}
               onDecide={(decision) => reviewMutation.mutate({ caseId: testCase.id, decision })}
@@ -180,6 +229,18 @@ function CaseReview({ snapshot }: { snapshot: SnapshotDetail }) {
           ))
         )}
       </section>
+
+      {runnable.length > 0 && (
+        <RunApproval
+          // remount when the set of runnable revisions changes, so new cases start selected
+          key={runnable.map((c) => c.id).join(",")}
+          snapshotId={snapshot.id}
+          websiteId={snapshot.websiteId}
+          candidates={runnable}
+          title="Run the tests"
+          description="Gate 2: review exactly which code will run, then approve it. The run opens a visible browser for each case."
+        />
+      )}
 
       <LlmUsagePanel snapshotId={snapshot.id} />
     </div>

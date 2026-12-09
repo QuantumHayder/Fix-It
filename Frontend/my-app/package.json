@@ -12,6 +12,7 @@
     "test:snapshots": "tsx --test tests/snapshots.test.ts",
     "test:llm": "tsx --test tests/llm.test.ts",
     "test:test-cases": "tsx --test tests/test-cases.test.ts",
+    "test:runs": "tsx --test tests/runs.test.ts",
     "test": "tsx --test tests/*.test.ts"
   },
   "dependencies": {

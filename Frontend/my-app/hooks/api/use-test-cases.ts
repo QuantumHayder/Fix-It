@@ -1,7 +1,13 @@
 "use client";
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { generateTestCases, listTestCases, reviewTestCase } from "@/lib/test-cases-api";
+import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import {
+  generateCode,
+  generateTestCases,
+  listTestCases,
+  reviewTestCase,
+  updateCode,
+} from "@/lib/test-cases-api";
 import type { TestCase } from "@/lib/test-cases";
 import { useUserInfoStore } from "@/stores/user-info-store";
 
@@ -13,6 +19,14 @@ export function useTestCases(snapshotId: number) {
     queryFn: ({ signal }) => listTestCases(accessToken ?? "", snapshotId, signal),
     enabled: Boolean(accessToken) && snapshotId > 0,
   });
+}
+
+// Put a changed case into the cached list. A code change can create a new
+// revision (new id), so match on the logical case id, which never changes.
+function replaceCase(queryClient: QueryClient, snapshotId: number, updated: TestCase) {
+  queryClient.setQueryData<TestCase[]>(["test-cases", snapshotId], (cases) =>
+    cases?.map((c) => (c.logicalCaseId === updated.logicalCaseId ? updated : c))
+  );
 }
 
 export function useGenerateTestCases(snapshotId: number) {
@@ -33,12 +47,30 @@ export function useReviewTestCase(snapshotId: number) {
   return useMutation({
     mutationFn: (input: { caseId: number; decision: "approve" | "decline" }) =>
       reviewTestCase(accessToken ?? "", input.caseId, input.decision),
-    onSuccess: (updated) => {
-      // swap the reviewed case into the cached list, no need to refetch
-      queryClient.setQueryData<TestCase[]>(["test-cases", snapshotId], (cases) =>
-        cases?.map((c) => (c.id === updated.id ? updated : c))
-      );
-    },
+    onSuccess: (updated) => replaceCase(queryClient, snapshotId, updated),
+    retry: false,
+  });
+}
+
+export function useGenerateCode(snapshotId: number) {
+  const queryClient = useQueryClient();
+  const accessToken = useUserInfoStore((s) => s.accessToken);
+  return useMutation({
+    mutationFn: (input: { caseId: number; model: string | null }) =>
+      generateCode(accessToken ?? "", input.caseId, input.model),
+    onSuccess: (result) => replaceCase(queryClient, snapshotId, result.case),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ["llm-usage", snapshotId] }),
+    retry: false,
+  });
+}
+
+export function useUpdateCode(snapshotId: number) {
+  const queryClient = useQueryClient();
+  const accessToken = useUserInfoStore((s) => s.accessToken);
+  return useMutation({
+    mutationFn: (input: { caseId: number; gherkinCode: string; stepsCode: string }) =>
+      updateCode(accessToken ?? "", input.caseId, input),
+    onSuccess: (updated) => replaceCase(queryClient, snapshotId, updated),
     retry: false,
   });
 }

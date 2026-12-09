@@ -160,7 +160,7 @@ Explain what was added, what problem it solves, and demonstrate it in the assist
 * **Grounding check:** after a model call, `llm_service` warns when the answer references element IDs outside the tester's selection.
 
 ### 4.2 Runner protocol (implemented)
-1. Backend creates `runner/jobs/<uuid>/job.json`, e.g. `{"type": "inspect", "url": "...", "headless": false, "timeout_ms": 30000}`.
+1. Backend creates `runner/jobs/<uuid>/job.json`, e.g. `{"type": "inspect", "url": "...", "headless": false, "timeout_ms": 30000}`. The second job type is `run_test`: the job folder also holds `bundle/` (one case's frozen behave project), and the result is `{status, duration_ms, steps[], failed_step, error_message, log_tail}`, with `screenshot.png` and `trace.zip` in `bundle/`.
 2. Backend runs `python -m runner_app.main <job.json>` with `cwd=runner/`, using `RUNNER_PYTHON` or the backend's interpreter, with backend secrets removed from the environment.
 3. `job_schema.validate_job` accepts only known job types (`inspect`), http(s) URLs, and `timeout_ms` in 1–120000.
 4. Runner writes `result.json` (`ok`, `final_url`, `page_title`, `elements`, …) and `screenshot.png`.
@@ -343,6 +343,20 @@ All endpoints except register/login/health need `Authorization: Bearer <JWT>`. E
 | `POST /snapshots/{id}/summarize` | `{model?}` → `{summary, warnings[], call}` | purpose `inspection`; needs scope set |
 | `GET /snapshots/{id}/llm-calls` | → `{call_count, successful_calls, average_duration_ms, total_input_tokens, total_output_tokens, calls[]}` | Page-level usage; average over successful calls |
 | `GET /llm-calls/{id}` | → call incl. `input`/`output` | |
+| `GET /snapshots/{id}/test-cases` | → latest revision of each case | Each case includes `python_code`, `page_object_code`, and `validation` `{ok, errors[], warnings[]}` (null before code exists) |
+| `POST /snapshots/{id}/test-cases/generate` | `{model?}` → `{cases[], questions[], warnings[], call}` | purpose `cases`; 409 while proposals wait for review |
+| `POST /test-cases/{id}/approve` · `/decline` | → case | Gate 1; latest revision only |
+| `POST /test-cases/{id}/generate-code` | `{model?}` → `{case, skipped_elements[], calls[]}` | Approved cases only; purpose `code`; one automatic fix-up call if validation fails; regenerating makes a new revision |
+| `PUT /test-cases/{id}/code` | `{gherkin_code, python_code}` → case | Manual edit → new revision (approval kept); page object not editable |
+| `POST /snapshots/{id}/runs/preview` | `{case_ids}` → `{can_run, bundle_hash, cases[{…, ok, problems[]}]}` | A case can run only if it is the latest revision, approved, and passes every validation check |
+| `POST /snapshots/{id}/runs` | `{case_ids, bundle_hash}` → `TestRunDetail` (201, `queued`) | **Gate 2.** 409 if the rebuilt bundle's hash ≠ the approved hash, if a run is active, or if the browser is busy. Freezes files to `artifacts/runs/<id>/bundle/case_<id>/` and runs them in the background |
+| `GET /runs/{id}` | → `TestRunDetail` (summary + `results[]` with steps, failed step, error, evidence flags) | The UI polls this every 2 s while the run is `queued`/`running` |
+| `GET /websites/{id}/runs` | → `TestRunSummary[]`, newest first | Website history |
+| `GET /results/{id}/screenshot` · `/trace` | → PNG · ZIP | Playwright trace: `playwright show-trace` |
+
+Execution (`run_service.execute_run`): one `run_test` runner job per case, one after another, while holding the browser lock. Before running, the frozen files are re-hashed and must equal `code_bundle_hash`; otherwise the run ends with `error` and nothing runs. Each job copies the case bundle into its job folder and runs `python -m behave` there in a visible browser (`RUNNER_HEADLESS`). Each case has `TEST_TIMEOUT_SECONDS` (default 120). The fixed `environment.py` restricts page navigations to the target host, records a trace, takes a screenshot, and writes `fixit_result.json` (each step's status, duration and error). Statuses follow behave: `failed` = an assert/expect failed, `error` = any other exception (e.g. an element to click was not found). Step details and the log tail are stored in `TestRun.report`. At startup, runs that are still `queued`/`running` are marked `error`, and their unfinished results `cancelled`. Pass rate = passed / (passed + failed) × 100, or null if both are 0.
+
+Code generation (`Backend/app/codegen/`): the **page object** is built from the inspection, using each element's recommended locator, which the runner verified as unique. The model writes only the behave **step definitions**. Validation is static and never imports the model's code: behave's Gherkin parser; Python `ast`; every step bound to exactly one definition with behave's default `parse` matcher; elements only through `context.po.<property>`; page-object locators must be observed unique candidates; `then` steps must `assert`/`expect`; imports restricted to `behave`, `playwright.sync_api` and `re`. Each case is its own behave bundle (`codegen/bundle.py`: feature, steps, fixed `environment.py`, `pages/target_page.py`), so step patterns of different cases never clash.
 
 `SnapshotSummary`: `id, website_id, previous_snapshot_id, page_url, test_type, test_goal, captured_at, element_count, has_screenshot`. `SnapshotDetail` adds `selected_element_ids, confirmed_requirements, elements[]`.
 
@@ -407,8 +421,8 @@ Fix-It/
     │       └── websites/[websiteId]/
     │           ├── page.tsx                         ✅ website details + rename (Suspense + useParams)
     │           ├── snapshots/[snapshotId]/inspect/page.tsx      ✅ element list + scope form
-    │           ├── snapshots/[snapshotId]/test-cases/page.tsx   🟡 placeholder
-    │           └── runs/[runId]/page.tsx            🟡 placeholder
+    │           ├── snapshots/[snapshotId]/test-cases/page.tsx   ✅ generate/approve cases, code review (Monaco)
+    │           └── runs/[runId]/page.tsx            ✅ run results, evidence, rerun with fresh approval
     ├── components/
     │   ├── auth/ login-form register-form           ✅
     │   ├── layout/ site-header site-footer website-sidebar workspace-header (sign out)   ✅

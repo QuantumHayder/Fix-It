@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 
 from app.core.clock import utc_now_iso
 from app.core.config import settings
+from app.codegen.validation import validate_code
 from app.core.exceptions import AppError, ConflictError, LLMError, NotFoundError
 from app.llm import client as llm_client
 from app.llm.guidelines import load_guidelines
@@ -39,6 +40,13 @@ def latest_revisions(cases: list[TestCase]) -> list[TestCase]:
 
 
 def to_response(case: TestCase) -> dict:
+    # cheap static checks, so they are always up to date with the stored code
+    validation = None
+    if case.python_code:
+        validation = validate_code(
+            case.gherkin_code, case.python_code, case.page_object_code or "", case.snapshot.elements
+        )
+
     return {
         "id": case.id,
         "snapshot_id": case.snapshot_id,
@@ -48,6 +56,9 @@ def to_response(case: TestCase) -> dict:
         "steps": case.steps,
         "expected_result": case.expected_result,
         "gherkin_code": case.gherkin_code,
+        "python_code": case.python_code,
+        "page_object_code": case.page_object_code,
+        "validation": validation,
         "element_ids": sorted(el.id for el in case.elements),
         "status": case_status(case),
         "approved_at": case.approved_at,
@@ -186,17 +197,45 @@ def get_case(db: Session, user: User, case_id: int) -> TestCase:
     return case
 
 
-def _get_latest_case(db: Session, user: User, case_id: int) -> TestCase:
+def get_latest_case(db: Session, user: User, case_id: int) -> TestCase:
     case = get_case(db, user, case_id)
     newest = latest_revisions(case.snapshot.test_cases)
     if case not in newest:
-        raise ConflictError("Only the latest revision of a test case can be reviewed")
+        raise ConflictError("Only the latest revision of a test case can be changed")
     return case
+
+
+def new_revision(db: Session, case: TestCase, **changes) -> TestCase:
+    """Revisions are never edited: a change makes a copy with version_no + 1.
+
+    The approval is copied too, because code changes don't change what the
+    approved case tests.
+    """
+    revision = TestCase(
+        snapshot_id=case.snapshot_id,
+        logical_case_id=case.logical_case_id,
+        version_no=case.version_no + 1,
+        previous_version_id=case.id,
+        purpose=case.purpose,
+        steps=case.steps,
+        expected_result=case.expected_result,
+        gherkin_code=case.gherkin_code,
+        python_code=case.python_code,
+        page_object_code=case.page_object_code,
+        approved_at=case.approved_at,
+        declined_at=case.declined_at,
+        created_at=utc_now_iso(),
+    )
+    for field, value in changes.items():
+        setattr(revision, field, value)
+    revision.elements = list(case.elements)
+    db.add(revision)
+    return revision
 
 
 def approve_case(db: Session, user: User, case_id: int) -> dict:
     """Gate 1: the tester accepts this exact revision for code generation."""
-    case = _get_latest_case(db, user, case_id)
+    case = get_latest_case(db, user, case_id)
     case.approved_at = utc_now_iso()
     case.declined_at = None
     db.commit()
@@ -205,7 +244,7 @@ def approve_case(db: Session, user: User, case_id: int) -> dict:
 
 
 def decline_case(db: Session, user: User, case_id: int) -> dict:
-    case = _get_latest_case(db, user, case_id)
+    case = get_latest_case(db, user, case_id)
     case.declined_at = utc_now_iso()
     case.approved_at = None
     db.commit()

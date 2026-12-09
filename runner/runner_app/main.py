@@ -11,6 +11,7 @@ from pathlib import Path
 
 from runner_app.inspector import inspect_page
 from runner_app.job_schema import validate_job
+from runner_app.test_executor import run_test
 
 
 def main() -> int:
@@ -26,13 +27,23 @@ def main() -> int:
         job = json.loads(job_file.read_text(encoding="utf-8"))
         validate_job(job)
 
-        # only one job type for now; the executor will be added in phase 2
-        result = inspect_page(
-            url=job["url"],
-            screenshot_path=job_dir / "screenshot.png",
-            headless=job.get("headless", False),
-            timeout_ms=job.get("timeout_ms", 30000),
-        )
+        if job["type"] == "inspect":
+            result = inspect_page(
+                url=job["url"],
+                screenshot_path=job_dir / "screenshot.png",
+                headless=job.get("headless", False),
+                timeout_ms=job.get("timeout_ms", 30000),
+            )
+        else:  # "run_test": the backend copied one case bundle into <job_dir>/bundle
+            bundle_dir = job_dir / "bundle"
+            if not bundle_dir.is_dir():
+                raise ValueError("run_test job has no bundle folder")
+            result = run_test(
+                bundle_dir,
+                headless=job.get("headless", False),
+                timeout_seconds=job.get("timeout_ms", 120000) // 1000,
+            )
+        # ok = the runner itself worked; a failing test is still ok here
         result["ok"] = True
     except Exception as e:
         result = {"ok": False, "error": f"{type(e).__name__}: {e}"}

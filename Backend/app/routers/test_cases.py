@@ -4,8 +4,15 @@ from sqlalchemy.orm import Session
 from app.db.session import get_db
 from app.models.user import User
 from app.routers.dependencies import get_current_user
-from app.schemas.test_case import GenerateCasesRequest, GenerateCasesResponse, TestCaseResponse
-from app.services import test_case_service
+from app.schemas.test_case import (
+    GenerateCasesRequest,
+    GenerateCasesResponse,
+    GenerateCodeRequest,
+    GenerateCodeResponse,
+    TestCaseResponse,
+    UpdateCodeRequest,
+)
+from app.services import code_service, test_case_service
 
 router = APIRouter(tags=["test cases"])
 
@@ -50,3 +57,24 @@ def decline_test_case(
     current_user: User = Depends(get_current_user),
 ):
     return test_case_service.decline_case(db, current_user, case_id)
+
+
+@router.post("/test-cases/{case_id}/generate-code", response_model=GenerateCodeResponse)
+def generate_code(
+    case_id: int,
+    data: GenerateCodeRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    # Runs the local model (up to two calls), so this request can take a while
+    return code_service.generate_code(db, current_user, case_id, data.model)
+
+
+@router.put("/test-cases/{case_id}/code", response_model=TestCaseResponse)
+def update_code(
+    case_id: int,
+    data: UpdateCodeRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    return code_service.update_code(db, current_user, case_id, data)

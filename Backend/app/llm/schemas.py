@@ -33,3 +33,8 @@ class GeneratedCase(BaseModel):
 class GeneratedCases(BaseModel):
     cases: list[GeneratedCase]
     questions_for_tester: list[str]
+
+
+class GeneratedSteps(BaseModel):
+    # the full Python file with the behave step definitions
+    step_definitions: str

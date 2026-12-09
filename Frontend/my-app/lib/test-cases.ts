@@ -6,6 +6,13 @@ export const CASE_STATUSES = ["proposed", "approved", "declined"] as const;
 
 // ---------- one test case (latest revision) ----------
 
+// Static checks of the generated code (syntax, step bindings, locators)
+const CodeValidationSchema = z.object({
+  ok: z.boolean(),
+  errors: z.array(z.string()),
+  warnings: z.array(z.string()),
+});
+
 export const TestCaseSchema = z
   .object({
     id: z.number(),
@@ -16,6 +23,9 @@ export const TestCaseSchema = z
     steps: z.array(z.string()),
     expected_result: z.string(),
     gherkin_code: z.string(),
+    python_code: z.string(), // "" before code generation
+    page_object_code: z.string().nullable(),
+    validation: CodeValidationSchema.nullable(), // null until code exists
     element_ids: z.array(z.number()),
     status: z.enum(CASE_STATUSES),
     approved_at: z.string().nullable(),
@@ -31,6 +41,10 @@ export const TestCaseSchema = z
     steps: c.steps,
     expectedResult: c.expected_result,
     gherkinCode: c.gherkin_code,
+    stepsCode: c.python_code,
+    pageObjectCode: c.page_object_code,
+    validation: c.validation,
+    hasCode: c.python_code !== "",
     elementIds: c.element_ids,
     status: c.status,
     approvedAt: c.approved_at,
@@ -51,6 +65,16 @@ export const GenerateCasesResponseSchema = z
   })
   .transform((r) => ({ cases: r.cases, questions: r.questions, warnings: r.warnings, call: r.call }));
 
+// ---------- generate code (POST /test-cases/{id}/generate-code) ----------
+
+export const GenerateCodeResponseSchema = z
+  .object({
+    case: TestCaseSchema,
+    skipped_elements: z.array(z.string()), // no unique locator, left out of the page object
+    calls: z.array(LLMCallSchema), // first try, plus a fix-up call if needed
+  })
+  .transform((r) => ({ case: r.case, skippedElements: r.skipped_elements, calls: r.calls }));
+
 // counts for the review summary, e.g. "2 approved · 1 declined · 3 waiting"
 export function countByStatus(cases: TestCase[]) {
   return {
@@ -63,3 +87,5 @@ export function countByStatus(cases: TestCase[]) {
 export type CaseStatus = (typeof CASE_STATUSES)[number];
 export type TestCase = z.infer<typeof TestCaseSchema>;
 export type GenerateCasesResponse = z.infer<typeof GenerateCasesResponseSchema>;
+export type GenerateCodeResponse = z.infer<typeof GenerateCodeResponseSchema>;
+export type CodeValidation = z.infer<typeof CodeValidationSchema>;

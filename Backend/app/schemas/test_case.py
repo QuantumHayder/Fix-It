@@ -16,7 +16,23 @@ class GenerateCasesRequest(BaseModel):
     model: str | None = Field(default=None, max_length=200)
 
 
+class GenerateCodeRequest(BaseModel):
+    model: str | None = Field(default=None, max_length=200)
+
+
+class UpdateCodeRequest(BaseModel):
+    """Manual edits from the code review screen. The page object is not editable:
+    its locators come from the inspection."""
+    gherkin_code: str = Field(min_length=1, max_length=20000)
+    python_code: str = Field(min_length=1, max_length=50000)
+
+
 # ---------- responses ----------
+
+class CodeValidation(BaseModel):
+    ok: bool
+    errors: list[str]  # must be fixed before the code can run
+    warnings: list[str]
 
 class TestCaseResponse(BaseModel):
     """Latest revision of one test case."""
@@ -31,6 +47,9 @@ class TestCaseResponse(BaseModel):
     steps: list[str]
     expected_result: str
     gherkin_code: str
+    python_code: str  # behave step definitions, "" before code generation
+    page_object_code: str | None
+    validation: CodeValidation | None  # None until code exists
     element_ids: list[int]
     status: CaseStatus
     approved_at: str | None
@@ -50,3 +69,11 @@ class GenerateCasesResponse(BaseModel):
     # problems we found in the answer, e.g. an unknown element or broken Gherkin
     warnings: list[str]
     call: LLMCallResponse
+
+
+class GenerateCodeResponse(BaseModel):
+    case: TestCaseResponse  # the revision that holds the new code
+    # page elements left out of the page object (no unique locator)
+    skipped_elements: list[str]
+    # first try, plus a fix-up call if the first answer failed validation
+    calls: list[LLMCallResponse]

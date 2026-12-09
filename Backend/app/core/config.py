@@ -18,6 +18,7 @@ class Settings(BaseSettings):
     RUNNER_PYTHON: str = ""
     RUNNER_HEADLESS: bool = False  # the brief asks for a visible browser
     INSPECTION_TIMEOUT_SECONDS: int = Field(default=90, gt=0)
+    TEST_TIMEOUT_SECONDS: int = Field(default=120, gt=0, le=600)  # per test case
 
     # Local model through Ollama (free, runs on our own GPU)
     OLLAMA_BASE_URL: str = "http://127.0.0.1:11434"

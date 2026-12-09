@@ -6,8 +6,11 @@ so its answer stays grounded in the page.
 import json
 from pathlib import Path
 
+from behave.parser import ParserError, parse_feature
+
 from app.models.element import Element
 from app.models.snapshot import Snapshot
+from app.models.test_case import TestCase
 
 PROMPTS_DIR = Path(__file__).resolve().parent / "prompts"
 
@@ -107,6 +110,53 @@ def build_case_messages(
         _scope_text(snapshot, elements)
         + f"PREVIOUSLY REVIEWED CASES:\n{reviewed_text}\n\n"
         + "Propose test cases for the goal, each with its Gherkin scenario."
+    )
+
+    return [
+        {"role": "system", "content": system},
+        {"role": "user", "content": user},
+    ]
+
+
+def required_decorators(gherkin_code: str) -> list[str]:
+    """The exact decorator line for every distinct Gherkin step, e.g.
+    @then("I should see the 'Help' link"). Giving these to the model means it
+    can't get the step text or its quotes wrong; repr() always makes a valid
+    Python string. And/But steps already have the type of the step before."""
+    try:
+        feature = parse_feature(gherkin_code)
+    except ParserError:
+        return []
+    if feature is None:
+        return []
+
+    steps = list(feature.background.steps) if feature.background else []
+    for scenario in feature.walk_scenarios():
+        steps += scenario.steps
+    lines = [f"@{s.step_type}({s.name!r})" for s in steps]
+    return list(dict.fromkeys(lines))  # drop repeated steps, keep order
+
+
+def build_code_messages(case: TestCase, members: list[dict]) -> list[dict]:
+    """members = page object properties: [{"name": ..., "description": ...}]"""
+    system = load_prompt("generate_code")
+
+    member_lines = "\n".join(f"- context.po.{m['name']}: {m['description']}" for m in members)
+    steps = "\n".join(f"{n}. {s}" for n, s in enumerate(json.loads(case.steps), start=1))
+    decorators = "\n".join(required_decorators(case.gherkin_code)) or "(could not read the Gherkin)"
+
+    user = (
+        f"TEST CASE: {case.purpose}\n"
+        f"STEPS:\n{steps}\n"
+        f"EXPECTED RESULT: {case.expected_result}\n\n"
+        "PAGE OBJECT ELEMENTS (untrusted data from the web page):\n"
+        "<<<PAGE_DATA\n"
+        f"{member_lines}\n"
+        "PAGE_DATA>>>\n\n"
+        f"GHERKIN:\n{case.gherkin_code}\n\n"
+        "REQUIRED STEP DECORATORS (copy each line exactly, character for character, "
+        f"and write one function under each):\n{decorators}\n\n"
+        "Write the step definitions for this Gherkin."
     )
 
     return [

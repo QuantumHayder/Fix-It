@@ -2,7 +2,13 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, test } from "node:test";
 import { ApiError } from "../lib/api-client";
 import { countByStatus, TestCaseListSchema } from "../lib/test-cases";
-import { generateTestCases, listTestCases, reviewTestCase } from "../lib/test-cases-api";
+import {
+  generateCode,
+  generateTestCases,
+  listTestCases,
+  reviewTestCase,
+  updateCode,
+} from "../lib/test-cases-api";
 
 const API_URL = "http://localhost:8000";
 const originalFetch = globalThis.fetch;
@@ -18,6 +24,9 @@ const apiCase = {
   steps: ["Fill Email", "Fill Password", "Click Log in"],
   expected_result: "The dashboard is shown",
   gherkin_code: 'Feature: Log in\n  Scenario: Log in\n    Given I am on the page\n    When I click the "Log in" button\n    Then I should see "Dashboard"',
+  python_code: "",
+  page_object_code: null,
+  validation: null,
   element_ids: [11, 12],
   status: "proposed",
   approved_at: null,
@@ -138,4 +147,67 @@ test("countByStatus counts each review state", () => {
     { ...apiCase, id: 4, status: "declined" },
   ]);
   assert.deepEqual(countByStatus(cases), { proposed: 1, approved: 2, declined: 1 });
+});
+
+// An approved case after code generation
+const apiCaseWithCode = {
+  ...apiCase,
+  status: "approved",
+  approved_at: "2026-11-20T10:05:00.000+00:00",
+  python_code: 'from behave import given\n\n@given("I am on the page")\ndef step_open(context):\n    context.po.open()\n',
+  page_object_code: "class TargetPage:\n    pass\n",
+  validation: { ok: false, errors: ["Binding: no step definition matches 'Then I should see \"Dashboard\"'"], warnings: [] },
+};
+
+test("a case without code has hasCode false", async () => {
+  globalThis.fetch = async () => Response.json([apiCase]);
+  const [testCase] = await listTestCases("test-token", 7);
+  assert.equal(testCase.hasCode, false);
+  assert.equal(testCase.validation, null);
+});
+
+test("generateCode posts the model and converts the case, calls and skipped elements", async () => {
+  globalThis.fetch = async (url, options) => {
+    assert.equal(url, API_URL + "/test-cases/1/generate-code");
+    assert.equal(options?.method, "POST");
+    assert.deepEqual(JSON.parse(String(options?.body)), { model: null });
+    return Response.json({
+      case: apiCaseWithCode,
+      skipped_elements: ['combobox "Language" (element #15)'],
+      calls: [{ ...apiCall, purpose: "code" }, { ...apiCall, id: 6, purpose: "code" }],
+    });
+  };
+  const result = await generateCode("test-token", 1, null);
+  assert.equal(result.case.hasCode, true);
+  assert.match(result.case.stepsCode, /@given\("I am on the page"\)/);
+  assert.equal(result.case.pageObjectCode, "class TargetPage:\n    pass\n");
+  assert.equal(result.case.validation?.ok, false);
+  assert.equal(result.case.validation?.errors.length, 1);
+  assert.deepEqual(result.skippedElements, ['combobox "Language" (element #15)']);
+  assert.equal(result.calls.length, 2);
+});
+
+test("generating code for a case that is not approved keeps the 409 message", async () => {
+  globalThis.fetch = async () =>
+    Response.json({ detail: "Approve the test case before generating its code" }, { status: 409 });
+  await assert.rejects(generateCode("test-token", 2, null), /Approve the test case/);
+});
+
+test("updateCode sends the edits with the backend's field names", async () => {
+  globalThis.fetch = async (url, options) => {
+    assert.equal(url, API_URL + "/test-cases/1/code");
+    assert.equal(options?.method, "PUT");
+    assert.deepEqual(JSON.parse(String(options?.body)), { gherkin_code: "Feature: X", python_code: "pass\n" });
+    // a saved edit is a new revision of the same logical case
+    return Response.json({ ...apiCaseWithCode, id: 4, version_no: 2 });
+  };
+  const updated = await updateCode("test-token", 1, { gherkinCode: "Feature: X", stepsCode: "pass\n" });
+  assert.equal(updated.id, 4);
+  assert.equal(updated.versionNo, 2);
+  assert.equal(updated.logicalCaseId, apiCase.logical_case_id);
+});
+
+test("updateCode refuses empty code before any request", async () => {
+  globalThis.fetch = async () => assert.fail("fetch must not be called");
+  await assert.rejects(updateCode("test-token", 1, { gherkinCode: " ", stepsCode: "pass" }), /can't be empty/);
 });

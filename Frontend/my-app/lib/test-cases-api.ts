@@ -1,5 +1,10 @@
 import { apiRequest, authHeaders } from "./api-client";
-import { GenerateCasesResponseSchema, TestCaseListSchema, TestCaseSchema } from "./test-cases";
+import {
+  GenerateCasesResponseSchema,
+  GenerateCodeResponseSchema,
+  TestCaseListSchema,
+  TestCaseSchema,
+} from "./test-cases";
 
 export async function listTestCases(accessToken: string, snapshotId: number, signal?: AbortSignal) {
   const body = await apiRequest("/snapshots/" + snapshotId + "/test-cases", {
@@ -29,6 +34,37 @@ export async function reviewTestCase(accessToken: string, caseId: number, decisi
   const body = await apiRequest("/test-cases/" + caseId + "/" + decision, {
     method: "POST",
     headers: authHeaders(accessToken),
+  });
+  const parsed = TestCaseSchema.safeParse(body);
+  if (!parsed.success) throw new Error("The server returned an invalid test case.");
+  return parsed.data;
+}
+
+// Writes the behave steps for an approved case. Up to two model calls, so it can be slow.
+export async function generateCode(accessToken: string, caseId: number, model: string | null) {
+  const body = await apiRequest("/test-cases/" + caseId + "/generate-code", {
+    method: "POST",
+    headers: authHeaders(accessToken),
+    body: JSON.stringify({ model: model || null }),
+  });
+  const parsed = GenerateCodeResponseSchema.safeParse(body);
+  if (!parsed.success) throw new Error("The server returned invalid generated code.");
+  return parsed.data;
+}
+
+// Saves manual edits as a new revision (the page object can't be edited)
+export async function updateCode(
+  accessToken: string,
+  caseId: number,
+  input: { gherkinCode: string; stepsCode: string }
+) {
+  if (!input.gherkinCode.trim() || !input.stepsCode.trim()) {
+    throw new Error("The Gherkin and the step definitions can't be empty.");
+  }
+  const body = await apiRequest("/test-cases/" + caseId + "/code", {
+    method: "PUT",
+    headers: authHeaders(accessToken),
+    body: JSON.stringify({ gherkin_code: input.gherkinCode, python_code: input.stepsCode }),
   });
   const parsed = TestCaseSchema.safeParse(body);
   if (!parsed.success) throw new Error("The server returned an invalid test case.");

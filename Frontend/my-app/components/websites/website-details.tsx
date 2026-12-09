@@ -4,6 +4,7 @@ import { useParams } from "next/navigation";
 import { useState, type FormEvent } from "react";
 import { useUpdateWebsite, useWebsite } from "@/hooks/api/use-websites";
 import NewInspectionForm from "@/components/inspection/new-inspection-form";
+import RunList from "@/components/websites/run-list";
 import SnapshotList from "@/components/websites/snapshot-list";
 
 export default function WebsiteDetails() {
@@ -98,6 +99,7 @@ export default function WebsiteDetails() {
 
       <NewInspectionForm website={website} />
       <SnapshotList websiteId={website.id} />
+      <RunList websiteId={website.id} />
     </div>
   );
 }

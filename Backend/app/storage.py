@@ -28,3 +28,14 @@ def get_artifact_file(relative_path: str) -> Path | None:
     if ARTIFACTS_DIR.resolve() not in path.parents or not path.exists():
         return None
     return path
+
+
+def save_artifact(source_file: Path, relative_path: str) -> str | None:
+    """Copy any evidence file (e.g. a run's screenshot or trace) into artifacts.
+    Returns the relative path, or None if the runner didn't produce the file."""
+    if not source_file.exists():
+        return None
+    target = ARTIFACTS_DIR / relative_path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(source_file, target)
+    return relative_path
