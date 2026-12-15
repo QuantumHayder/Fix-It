@@ -75,11 +75,14 @@ def _member_name(el: Element, used: set[str]) -> str:
     return unique
 
 
-def build_page_object(page_url: str, elements: list[Element]) -> tuple[str, list[dict], list[Element]]:
+def build_page_object(page_url: str, elements: list[Element],
+                      names: dict[int, str] | None = None) -> tuple[str, list[dict], list[Element]]:
     """Returns (python code, members, skipped elements).
 
     members = [{"name": "log_in_button", "element_id": 12, "description": ..., "locator": ...}]
     Elements without a unique locator are skipped: a test can't target them reliably.
+    names = {element id: member name} keeps existing names; maintenance uses it so
+    a repaired page object still has the names the step code calls.
     """
     members = []
     skipped = []
@@ -89,8 +92,13 @@ def build_page_object(page_url: str, elements: list[Element]) -> tuple[str, list
         if locator is None:
             skipped.append(el)
             continue
+        if names and el.id in names:
+            name = names[el.id]
+            used.add(name)
+        else:
+            name = _member_name(el, used)
         members.append({
-            "name": _member_name(el, used),
+            "name": name,
             "element_id": el.id,
             "description": describe(el),
             "link_target": link_target(el),  # for links: where they go (for URL checks)

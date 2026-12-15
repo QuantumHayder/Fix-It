@@ -89,6 +89,14 @@ function ScopeEditor({ snapshot }: { snapshot: SnapshotDetail }) {
         <p className="mt-1 break-all text-sm text-hero-muted">
           {snapshot.pageUrl} · {new Date(snapshot.capturedAt).toLocaleString()} · {snapshot.elementCount} elements
         </p>
+        {snapshot.previousSnapshotId !== null && (
+          <Link
+            href={`/websites/${snapshot.websiteId}/snapshots/${snapshot.id}/maintenance`}
+            className="site-link mt-2 inline-block rounded text-sm text-hero-blue underline underline-offset-4"
+          >
+            This is a rescan: compare with inspection #{snapshot.previousSnapshotId} and repair tests →
+          </Link>
+        )}
       </div>
 
       <form onSubmit={handleSubmit} className="grid gap-6 lg:grid-cols-[1fr_24rem] lg:items-start">

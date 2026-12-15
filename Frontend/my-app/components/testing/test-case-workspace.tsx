@@ -5,6 +5,7 @@ import { useParams } from "next/navigation";
 import { useState } from "react";
 import ClarificationPanel from "@/components/chat/clarification-panel";
 import ModelSelector from "@/components/chat/model-selector";
+import RescanButton from "@/components/maintenance/rescan-button";
 import LlmUsagePanel from "@/components/llm/llm-usage-panel";
 import RunApproval from "@/components/testing/run-approval";
 import TestCaseCard from "@/components/testing/test-case-card";
@@ -100,6 +101,17 @@ function CaseReview({ snapshot }: { snapshot: SnapshotDetail }) {
           {snapshot.pageUrl} · {snapshot.testType ?? "no test type"} test · {snapshot.selectedElementIds.length} selected elements
         </p>
         {snapshot.testGoal && <p className="mt-1 text-sm text-hero">Goal: {snapshot.testGoal}</p>}
+        <div className="mt-3 flex flex-wrap items-start gap-3">
+          <RescanButton websiteId={snapshot.websiteId} pageUrl={snapshot.pageUrl} />
+          {snapshot.previousSnapshotId !== null && (
+            <Link
+              href={`/websites/${snapshot.websiteId}/snapshots/${snapshot.id}/maintenance`}
+              className="site-link rounded-full border border-hero/20 px-5 py-2 text-sm font-medium text-hero hover:bg-hero/5"
+            >
+              Compare with inspection #{snapshot.previousSnapshotId} →
+            </Link>
+          )}
+        </div>
       </div>
 
       {!snapshot.hasScope ? (

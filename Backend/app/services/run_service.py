@@ -25,11 +25,11 @@ MAX_ERROR_LENGTH = 4000
 
 # ---------- Gate 2: review and approve the exact bundle ----------
 
-def _check_cases(snapshot: Snapshot, case_ids: list[int]) -> tuple[list[TestCase], list[dict]]:
+def _check_cases(db: Session, snapshot: Snapshot, case_ids: list[int]) -> tuple[list[TestCase], list[dict]]:
     """Returns (cases, report). A case can run only if it is the latest revision,
     approved, and its code passes every validation check."""
     by_id = {c.id: c for c in snapshot.test_cases}
-    latest_ids = {c.id for c in test_case_service.latest_revisions(snapshot.test_cases)}
+    latest_ids = {c.id for c in test_case_service.current_cases(db, snapshot)}
 
     cases = []
     report = []
@@ -65,7 +65,7 @@ def _check_cases(snapshot: Snapshot, case_ids: list[int]) -> tuple[list[TestCase
 
 def preview_run(db: Session, user: User, snapshot_id: int, case_ids: list[int]) -> dict:
     snapshot = inspection_service.get_snapshot(db, user, snapshot_id)
-    cases, report = _check_cases(snapshot, case_ids)
+    cases, report = _check_cases(db, snapshot, case_ids)
     can_run = all(c["ok"] for c in report)
     return {
         "can_run": can_run,
@@ -78,7 +78,7 @@ def create_run(db: Session, user: User, snapshot_id: int, data: CreateRunRequest
     """Approve and freeze the bundle. The caller starts execute_run(run.id)
     in the background; the browser stays reserved until it finishes."""
     snapshot = inspection_service.get_snapshot(db, user, snapshot_id)
-    cases, report = _check_cases(snapshot, data.case_ids)
+    cases, report = _check_cases(db, snapshot, data.case_ids)
 
     broken = [c["purpose"] for c in report if not c["ok"]]
     if broken:

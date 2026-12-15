@@ -3,6 +3,7 @@ import json
 import uuid
 
 from pydantic import ValidationError
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.clock import utc_now_iso
@@ -120,9 +121,23 @@ def _check_case(case: GeneratedCase, allowed_ids: set[int], warnings: list[str])
     return True
 
 
+def is_latest(db: Session, case: TestCase) -> bool:
+    """True if no newer revision exists, in this inspection or another one
+    (a maintenance repair moves the case to the rescanned inspection)."""
+    newest = db.scalar(
+        select(func.max(TestCase.version_no)).where(TestCase.logical_case_id == case.logical_case_id)
+    )
+    return newest == case.version_no
+
+
+def current_cases(db: Session, snapshot) -> list[TestCase]:
+    """The latest revision of every case that currently lives in this inspection."""
+    return [c for c in latest_revisions(snapshot.test_cases) if is_latest(db, c)]
+
+
 def list_cases(db: Session, user: User, snapshot_id: int) -> list[dict]:
     snapshot = inspection_service.get_snapshot(db, user, snapshot_id)
-    return [to_response(c) for c in latest_revisions(snapshot.test_cases)]
+    return [to_response(c) for c in current_cases(db, snapshot)]
 
 
 def generate_cases(db: Session, user: User, snapshot_id: int, model_name: str | None) -> dict:
@@ -131,7 +146,7 @@ def generate_cases(db: Session, user: User, snapshot_id: int, model_name: str | 
     if snapshot.selected_element_ids is None:
         raise AppError("Choose the elements, test type and goal first (PUT /snapshots/{id}/scope)")
 
-    existing = latest_revisions(snapshot.test_cases)
+    existing = current_cases(db, snapshot)
     # one batch at a time, so the tester reviews every proposal
     if any(case_status(c) == "proposed" for c in existing):
         raise ConflictError("Approve or decline the current proposals before generating new ones")
@@ -217,8 +232,7 @@ def get_case(db: Session, user: User, case_id: int) -> TestCase:
 
 def get_latest_case(db: Session, user: User, case_id: int) -> TestCase:
     case = get_case(db, user, case_id)
-    newest = latest_revisions(case.snapshot.test_cases)
-    if case not in newest:
+    if not is_latest(db, case):
         raise ConflictError("Only the latest revision of a test case can be changed")
     return case
 
@@ -363,6 +377,12 @@ def restore_version(db: Session, user: User, case_id: int) -> dict:
     latest = _all_revisions(db, old)[0]
     if old.id == latest.id:
         raise ConflictError("This is already the latest version")
+    if old.snapshot_id != latest.snapshot_id:
+        # its locators were observed on the page before the change
+        raise ConflictError(
+            f"Version {old.version_no} belongs to an earlier inspection (#{old.snapshot_id}) of the page; "
+            "it can't be restored onto the current page. Restore a version from this inspection."
+        )
 
     same_intent = (
         old.purpose == latest.purpose

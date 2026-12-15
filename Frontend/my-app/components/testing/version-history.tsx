@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useCaseVersions, useRestoreVersion, useVersionDiff } from "@/hooks/api/use-test-cases";
+import DiffLines from "@/components/testing/diff-lines";
 import { formatDateTime } from "@/lib/formatters";
 import type { TestCase, TestCaseVersion } from "@/lib/test-cases";
 
@@ -143,22 +144,9 @@ function DiffView({ snapshotId, fromId, toId }: { snapshotId: number; fromId: nu
       {diffQuery.data.changes.map((change) => (
         <div key={change.field}>
           <h5 className="text-sm font-semibold text-hero">{change.field}</h5>
-          <pre className="mt-1 overflow-x-auto rounded-xl border border-hero/10 bg-white py-2 text-xs leading-relaxed">
-            {change.diff.split("\n").map((line, i) => (
-              <div key={i} className={"px-4 " + lineStyle(line)}>{line || " "}</div>
-            ))}
-          </pre>
+          <div className="mt-1"><DiffLines diff={change.diff} /></div>
         </div>
       ))}
     </div>
   );
-}
-
-// unified diff: "+" added, "-" removed, "@@" position header, "---"/"+++" file names
-function lineStyle(line: string) {
-  if (line.startsWith("+++") || line.startsWith("---")) return "text-hero-muted";
-  if (line.startsWith("@@")) return "bg-hero/5 text-hero-blue";
-  if (line.startsWith("+")) return "bg-green-50 text-green-800";
-  if (line.startsWith("-")) return "bg-red-50 text-red-800";
-  return "text-hero";
 }

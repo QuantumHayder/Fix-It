@@ -6,7 +6,7 @@ from fastapi.responses import JSONResponse
 
 from app.core.config import settings
 from app.core.exceptions import AppError
-from app.routers import auth, chat, llm, snapshots, test_cases, test_runs, websites
+from app.routers import auth, chat, llm, maintenance, snapshots, test_cases, test_runs, websites
 from app.services import run_service
 
 
@@ -49,3 +49,4 @@ app.include_router(llm.router)
 app.include_router(test_cases.router)
 app.include_router(test_runs.router)
 app.include_router(chat.router)
+app.include_router(maintenance.router)

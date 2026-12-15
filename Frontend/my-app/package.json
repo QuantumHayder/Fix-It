@@ -14,6 +14,7 @@
     "test:test-cases": "tsx --test tests/test-cases.test.ts",
     "test:runs": "tsx --test tests/runs.test.ts",
     "test:chat": "tsx --test tests/chat.test.ts",
+    "test:maintenance": "tsx --test tests/maintenance.test.ts",
     "test": "tsx --test tests/*.test.ts"
   },
   "dependencies": {

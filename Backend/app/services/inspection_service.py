@@ -48,6 +48,9 @@ def inspect_website(db: Session, user: User, website_id: int, data: InspectReque
             previous_snapshot_id=previous.id if previous else None,
             page_url=page_url,
             captured_at=utc_now_iso(),
+            # a rescan keeps the tester's confirmed requirements: they describe the
+            # expected behaviour, which a page change does not change by itself
+            confirmed_requirements=previous.confirmed_requirements if previous else None,
         )
         db.add(snapshot)
         db.flush()  # gives snapshot.id without committing yet

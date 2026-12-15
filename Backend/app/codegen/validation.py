@@ -50,6 +50,16 @@ def page_object_members(page_object_code: str) -> dict[str, str]:
     return members
 
 
+def used_members(python_code: str) -> set[str]:
+    """Names of page object members the step code uses (context.po.<name>)."""
+    try:
+        tree = ast.parse(python_code)
+    except SyntaxError:
+        return set()
+    return {node.attr for node in ast.walk(tree)
+            if isinstance(node, ast.Attribute) and _is_context_po(node.value)}
+
+
 def check_page_object(page_object_code: str, elements: list[Element]) -> list[str]:
     """Every locator in the page object must be a unique locator observed on the page."""
     try:
