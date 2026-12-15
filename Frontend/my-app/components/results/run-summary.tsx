@@ -1,5 +1,5 @@
 import StatusBadge from "@/components/results/status-badge";
-import { formatDateTime, formatDuration } from "@/lib/formatters";
+import { formatDateTime, formatDuration, shortDigest } from "@/lib/formatters";
 import { formatPassRate, type RunDetail } from "@/lib/runs";
 
 export default function RunSummary({ run }: { run: RunDetail }) {
@@ -36,9 +36,14 @@ export default function RunSummary({ run }: { run: RunDetail }) {
       </dl>
       <p className="mt-2 text-xs text-hero-muted">Pass rate = passed / (passed + failed). Errors and skips are counted separately.</p>
 
+      {/* Gate 2 record: who approved which exact code. The backend refuses to run
+          files whose hash differs from the approved one. */}
       <p className="mt-4 text-xs text-hero-muted">
-        Approved by {run.approvedBy} on {formatDateTime(run.approvedAt)} · bundle SHA-256{" "}
-        <code className="break-all text-hero">{run.bundleHash}</code>
+        <span className="font-medium text-hero">Gate 2 approval:</span> approved by {run.approvedBy} on{" "}
+        {formatDateTime(run.approvedAt)} · code fingerprint{" "}
+        <code title={"Full SHA-256: " + run.bundleHash} className="cursor-help text-hero">
+          {shortDigest(run.bundleHash)}
+        </code>
       </p>
     </section>
   );

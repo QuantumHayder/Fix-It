@@ -6,6 +6,7 @@ The model only writes the step definitions, and they must use this class.
 """
 import json
 import re
+from urllib.parse import urljoin
 
 from app.models.element import Element
 
@@ -21,6 +22,17 @@ def recommended_locator(el: Element) -> str | None:
         if candidate["recommended"]:
             return candidate["code"]
     return None
+
+
+def link_target(el: Element) -> str | None:
+    """Full URL a link points to, from its observed href, e.g.
+    "/view_cart" on https://site.com/ -> "https://site.com/view_cart".
+    None for elements without a real href."""
+    href = (json.loads(el.attributes).get("href") or "").strip()
+    if not href or href.startswith(("#", "javascript:", "mailto:", "tel:")):
+        return None
+    page_url = json.loads(el.page_context).get("page_url") or ""
+    return urljoin(page_url, href)
 
 
 def describe(el: Element) -> str:
@@ -81,6 +93,7 @@ def build_page_object(page_url: str, elements: list[Element]) -> tuple[str, list
             "name": _member_name(el, used),
             "element_id": el.id,
             "description": describe(el),
+            "link_target": link_target(el),  # for links: where they go (for URL checks)
             "locator": locator,
         })
 

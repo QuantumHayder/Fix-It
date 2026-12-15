@@ -18,7 +18,7 @@ from app.core.exceptions import ConflictError, RunnerError
 
 # Project/runner (Backend/app/integrations/runner_client.py -> up 3 folders)
 RUNNER_DIR = Path(__file__).resolve().parents[3] / "runner"
-JOBS_DIR = RUNNER_DIR / "jobs"
+JOBS_DIR = RUNNER_DIR / "jobs" # runner/jobs
 
 # The design allows only one browser job at a time
 _browser_lock = threading.Lock()
@@ -26,11 +26,11 @@ _browser_lock = threading.Lock()
 
 def reserve_browser() -> None:
     """Take the browser for a whole test run. Call release_browser() when done."""
-    if not _browser_lock.acquire(blocking=False):
+    if not _browser_lock.acquire(blocking=False): # tries to take the lock without waiting 
         raise ConflictError("Another browser job is already running, try again when it finishes")
 
 
-def release_browser() -> None:
+def release_browser() -> None: # release the lock
     _browser_lock.release()
 
 
@@ -54,15 +54,17 @@ def _run_job(job_dir: Path, job: dict, timeout_seconds: int, what: str) -> dict:
     job_file = job_dir / "job.json"
     job_file.write_text(json.dumps(job), encoding="utf-8")
 
+    # settings.RUNNER_PYTHON = for ex, the runner's own virtual environment with Playwright installed.
+    # else return Python of venv
     python = settings.RUNNER_PYTHON or sys.executable
     try:
         process = subprocess.run(
             [python, "-m", "runner_app.main", str(job_file)],
-            cwd=RUNNER_DIR,
-            env=_runner_env(),
-            capture_output=True,
+            cwd=RUNNER_DIR, # so runner_app can be imported
+            env=_runner_env(), #  so no secrets are passed
+            capture_output=True, # so stdout and stderr are kept as strings for error messages
             text=True,
-            timeout=timeout_seconds,
+            timeout=timeout_seconds, # so a hung runner is killed
         )
     except subprocess.TimeoutExpired:
         cleanup_job(job_dir)
@@ -94,11 +96,34 @@ def run_inspection(url: str) -> tuple[dict, Path]:
         job = {
             "type": "inspect",
             "url": url,
-            "headless": settings.RUNNER_HEADLESS,
+            "headless": settings.RUNNER_HEADLESS, # Headless means the browser runs without opening a window.
             "timeout_ms": 30000,
         }
         result = _run_job(job_dir, job, settings.INSPECTION_TIMEOUT_SECONDS, "Inspection")
         return result, job_dir
+    finally:
+        release_browser()
+
+
+def run_link_observation(page_url: str, target_urls: list[str]) -> dict:
+    """Open each target URL (same website) and return what the browser found:
+    {"destinations": [{"url", "final_url", "page_title", "heading", "error"}]}."""
+    reserve_browser()
+    try:
+        job_dir = _new_job_dir()
+        job = {
+            "type": "observe_links",
+            "url": page_url,
+            "targets": [{"url": u} for u in target_urls],
+            "headless": settings.RUNNER_HEADLESS,
+            "timeout_ms": 15000,  # per page
+        }
+        # browser start-up, plus up to ~20 s for each page
+        timeout = settings.INSPECTION_TIMEOUT_SECONDS + 20 * len(target_urls)
+        try:
+            return _run_job(job_dir, job, timeout, "Link observation")
+        finally:
+            cleanup_job(job_dir)  # nothing to copy out of this job
     finally:
         release_browser()
 
@@ -109,9 +134,12 @@ def run_test(url: str, case_bundle_dir: Path) -> tuple[dict, Path]:
 
     The bundle is copied into the job folder, so the frozen original is never
     touched by the test (screenshots and traces are written to the copy).
+    
+    frozen test case bundle: A test case bundle is a folder of files that holds everything the runner needs to run one test case: the generated test code, including the page objects (the POM files). It's built in bundle.py.
+    Frozen means the bundle is locked when the tester approves it, at "Gate 2" in run_service.py
     """
     job_dir = _new_job_dir()
-    shutil.copytree(case_bundle_dir, job_dir / "bundle")
+    shutil.copytree(case_bundle_dir, job_dir / "bundle") # It copies the whole frozen bundle folder, with all its files and subfolders, into a new folder named bundle inside the job folder
     job = {
         "type": "run_test",
         "url": url,
@@ -124,4 +152,4 @@ def run_test(url: str, case_bundle_dir: Path) -> tuple[dict, Path]:
 
 
 def cleanup_job(job_dir: Path) -> None:
-    shutil.rmtree(job_dir, ignore_errors=True)
+    shutil.rmtree(job_dir, ignore_errors=True) # This deletes the job folder. ignore_errors=True means it never fails, even if the folder is already gone, so it's safe to call more than once.

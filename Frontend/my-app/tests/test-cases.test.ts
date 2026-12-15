@@ -5,7 +5,10 @@ import { countByStatus, TestCaseListSchema } from "../lib/test-cases";
 import {
   generateCode,
   generateTestCases,
+  getVersionDiff,
   listTestCases,
+  listVersions,
+  restoreVersion,
   reviewTestCase,
   updateCode,
 } from "../lib/test-cases-api";
@@ -210,4 +213,58 @@ test("updateCode sends the edits with the backend's field names", async () => {
 test("updateCode refuses empty code before any request", async () => {
   globalThis.fetch = async () => assert.fail("fetch must not be called");
   await assert.rejects(updateCode("test-token", 1, { gherkinCode: " ", stepsCode: "pass" }), /can't be empty/);
+});
+
+// ---------- versions ----------
+
+test("listVersions converts the history, newest first", async () => {
+  globalThis.fetch = async (url) => {
+    assert.equal(url, API_URL + "/test-cases/3/versions");
+    return Response.json([
+      { id: 3, version_no: 2, previous_version_id: 1, purpose: "Log in", status: "approved",
+        has_code: true, is_latest: true, created_at: "2026-11-21T10:00:00.000+00:00" },
+      { id: 1, version_no: 1, previous_version_id: null, purpose: "Log in", status: "approved",
+        has_code: false, is_latest: false, created_at: "2026-11-20T10:00:00.000+00:00" },
+    ]);
+  };
+  const [current, first] = await listVersions("test-token", 3);
+  assert.equal(current.versionNo, 2);
+  assert.equal(current.isLatest, true);
+  assert.equal(current.hasCode, true);
+  assert.equal(first.previousVersionId, null);
+});
+
+test("getVersionDiff asks for the newer id with the older one as 'against'", async () => {
+  globalThis.fetch = async (url) => {
+    assert.equal(url, API_URL + "/test-cases/3/diff?against=1");
+    return Response.json({
+      from_id: 1, from_version: 1, to_id: 3, to_version: 2,
+      changes: [{ field: "Step definitions", diff: "--- version 1\n+++ version 2\n-old\n+new" }],
+    });
+  };
+  const diff = await getVersionDiff("test-token", 1, 3);
+  assert.equal(diff.fromVersion, 1);
+  assert.equal(diff.toVersion, 2);
+  assert.equal(diff.changes[0].field, "Step definitions");
+});
+
+test("restoreVersion posts and returns the new latest revision", async () => {
+  globalThis.fetch = async (url, options) => {
+    assert.equal(url, API_URL + "/test-cases/1/restore");
+    assert.equal(options?.method, "POST");
+    return Response.json({ ...apiCase, id: 4, version_no: 3 });
+  };
+  const restored = await restoreVersion("test-token", 1);
+  assert.equal(restored.id, 4);
+  assert.equal(restored.versionNo, 3);
+});
+
+test("restoring the latest version keeps the backend's 409 message", async () => {
+  globalThis.fetch = async () => Response.json({ detail: "This is already the latest version" }, { status: 409 });
+  await assert.rejects(restoreVersion("test-token", 3), (error) => {
+    assert.ok(error instanceof ApiError);
+    assert.equal(error.status, 409);
+    assert.equal(error.message, "This is already the latest version");
+    return true;
+  });
 });

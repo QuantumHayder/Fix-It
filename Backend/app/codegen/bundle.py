@@ -31,6 +31,27 @@ from pages.target_page import TargetPage
 
 RESULT_FILE = "fixit_result.json"
 
+# Ads and trackers are blocked during test runs: a full-screen ad (e.g. Google's
+# "#google_vignette") can catch a click, so the test would fail for a reason
+# that has nothing to do with the website under test.
+BLOCKED_HOSTS = (
+    "doubleclick.net",
+    "googlesyndication.com",
+    "googleadservices.com",
+    "googletagservices.com",
+    "googletagmanager.com",
+    "google-analytics.com",
+    "adservice.google.com",
+    "fundingchoicesmessages.google.com",
+    "adnxs.com",
+    "amazon-adsystem.com",
+)
+
+
+def is_blocked(url):
+    host = urlparse(url).netloc.lower().split(":")[0]
+    return any(host == h or host.endswith("." + h) for h in BLOCKED_HOSTS)
+
 
 def before_all(context):
     context.playwright = sync_playwright().start()
@@ -55,7 +76,9 @@ def before_scenario(context, scenario):
             is_navigation = request.is_navigation_request() and request.frame == context.page.main_frame
         except Exception:
             is_navigation = False
-        if is_navigation and urlparse(request.url).netloc.lower() != allowed_host:
+        if is_blocked(request.url):
+            route.abort()
+        elif is_navigation and urlparse(request.url).netloc.lower() != allowed_host:
             route.abort()
         else:
             route.continue_()

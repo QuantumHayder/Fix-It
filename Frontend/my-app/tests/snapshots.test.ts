@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, test } from "node:test";
 import { ApiError } from "../lib/api-client";
-import { getSnapshot, inspectWebsite, listSnapshots, setScope } from "../lib/snapshots-api";
+import { getSnapshot, inspectWebsite, listSnapshots, observeLinks, setScope } from "../lib/snapshots-api";
 
 const API_URL = "http://localhost:8000";
 const originalFetch = globalThis.fetch;
@@ -169,4 +169,65 @@ test("setScope needs a goal of at least 3 characters", async () => {
     setScope("test-token", 7, { testType: "smoke", testGoal: "ab", selectAll: true, elementIds: [], requirements: [] }),
     /at least 3 characters/
   );
+});
+
+
+// ---------- link destinations ----------
+
+const apiDestination = {
+  element_id: 22,
+  element_name: "Cart",
+  link_target: "https://shop.test/view_cart",
+  final_url: "https://shop.test/view_cart",
+  page_title: "Shop - Checkout",
+  heading: null,
+  error: null,
+  observed_at: "2026-12-15T10:00:00.000+00:00",
+  suggested_requirement: 'The "Cart" link leads to https://shop.test/view_cart; that page has the title "Shop - Checkout"',
+};
+
+test("a snapshot without observed links has an empty destination list", async () => {
+  globalThis.fetch = async () => Response.json(apiDetail);
+  const snapshot = await getSnapshot("test-token", 7);
+  assert.deepEqual(snapshot.linkDestinations, []);
+});
+
+test("a snapshot keeps its observed link destinations and link hrefs", async () => {
+  const link = { ...apiElement, id: 22, name: "Cart", role: "link", tag_name: "a", attributes: { href: "/view_cart" } };
+  globalThis.fetch = async () =>
+    Response.json({ ...apiDetail, elements: [apiElement, link], link_destinations: [apiDestination] });
+  const snapshot = await getSnapshot("test-token", 7);
+  assert.equal(snapshot.linkDestinations[0].pageTitle, "Shop - Checkout");
+  assert.equal(snapshot.elements[0].href, null);
+  assert.equal(snapshot.elements[1].href, "/view_cart");
+});
+
+test("observeLinks posts the element ids and converts destinations and skipped links", async () => {
+  globalThis.fetch = async (url, options) => {
+    assert.equal(url, API_URL + "/snapshots/7/link-destinations");
+    assert.equal(options?.method, "POST");
+    assert.deepEqual(JSON.parse(String(options?.body)), { element_ids: [22, 26] });
+    return Response.json({
+      destinations: [apiDestination],
+      skipped: [{ element_id: 26, reason: "goes to another website, so it is not opened" }],
+    });
+  };
+  const result = await observeLinks("test-token", 7, [22, 26]);
+  assert.equal(result.destinations[0].finalUrl, "https://shop.test/view_cart");
+  assert.match(result.destinations[0].suggestedRequirement ?? "", /^The "Cart" link leads to/);
+  assert.deepEqual(result.skipped, [{ elementId: 26, reason: "goes to another website, so it is not opened" }]);
+});
+
+test("observeLinks needs at least one link", async () => {
+  await assert.rejects(observeLinks("test-token", 7, []), /Select at least one link/);
+});
+
+test("observing while the browser is busy keeps the backend's 409 message", async () => {
+  globalThis.fetch = async () =>
+    Response.json({ detail: "Another browser job is already running, try again when it finishes" }, { status: 409 });
+  await assert.rejects(observeLinks("test-token", 7, [22]), (error) => {
+    assert.ok(error instanceof ApiError);
+    assert.equal(error.status, 409);
+    return true;
+  });
 });

@@ -2,6 +2,7 @@
 
 import ApprovalControls from "@/components/testing/approval-controls";
 import CodeReviewPanel from "@/components/testing/code-review-panel";
+import VersionHistory from "@/components/testing/version-history";
 import { useGenerateCode } from "@/hooks/api/use-test-cases";
 import { formatDuration, formatTokens } from "@/lib/formatters";
 import type { CaseStatus, TestCase } from "@/lib/test-cases";
@@ -76,6 +77,8 @@ export default function TestCaseCard({ testCase, number, snapshotId, model, name
       </div>
 
       {showCode && <CodeSection testCase={testCase} snapshotId={snapshotId} model={model} />}
+
+      <VersionHistory testCase={testCase} snapshotId={snapshotId} />
     </article>
   );
 }

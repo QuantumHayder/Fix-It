@@ -8,6 +8,7 @@ from pathlib import Path
 
 from behave.parser import ParserError, parse_feature
 
+from app.codegen.page_object import link_target
 from app.models.element import Element
 from app.models.snapshot import Snapshot
 from app.models.test_case import TestCase
@@ -24,12 +25,12 @@ def load_prompt(name: str) -> str:
 
 def element_for_prompt(el: Element) -> dict:
     """A short version of an element: only what the model needs."""
-    attributes = json.loads(el.attributes)
-    candidates = json.loads(el.locator_candidates)
+    attributes = json.loads(el.attributes) # the element's HTML attributes: <input id="email" type="email" name="email" placeholder="Your email" required>
+    candidates = json.loads(el.locator_candidates) # candidates is the list of possible ways the runner found to locate this element (by id, by role, by CSS, and so on)
     context = json.loads(el.page_context)
 
-    recommended = next((c for c in candidates if c["recommended"]), None)
-    form = context.get("form")
+    recommended = next((c for c in candidates if c["recommended"]), None) # returns the first candidate that is marked recommended, or None if none is.
+    form = context.get("form") # 7arfyan form mn 2l bnmalaha 3la 2l site 34an n2dem 3la intern :(((
 
     return {
         "id": el.id,
@@ -39,32 +40,44 @@ def element_for_prompt(el: Element) -> dict:
         "name": el.name,
         "form": (form.get("id") or form.get("action")) if form else None,
         "disabled": context.get("disabled", False),
+        # for links: the full URL it opens, so URL checks use the real address
+        "link_target": link_target(el),
         "locator": recommended["code"] if recommended else None,
         "has_unique_locator": recommended is not None,
     }
 
 
+def observed_page(snapshot: Snapshot) -> tuple[str, str]:
+    """(title, URL) of the inspected page exactly as the browser reported them.
+    The URL can differ from snapshot.page_url, e.g. a trailing "/" the browser
+    adds, and a URL check must use the browser's form to pass."""
+    context = json.loads(snapshot.elements[0].page_context) if snapshot.elements else {}
+    return context.get("page_title", ""), context.get("page_url") or snapshot.page_url
+
+
+def _requirements_text(snapshot: Snapshot) -> str:
+    requirements = json.loads(snapshot.confirmed_requirements or "[]")
+    if not requirements:
+        return "(none given yet)"
+    return "\n".join(f"- {r['id']}: {r['text']}" for r in requirements)
+
+
 def _scope_text(snapshot: Snapshot, elements: list[Element]) -> str:
     """Goal, requirements and observed elements: the part every prompt shares."""
-    requirements = json.loads(snapshot.confirmed_requirements or "[]")
-    if requirements:
-        requirements_text = "\n".join(f"- {r['id']}: {r['text']}" for r in requirements)
-    else:
-        requirements_text = "(none given yet)"
+    requirements_text = _requirements_text(snapshot)
 
     shown = elements[:MAX_ELEMENTS_IN_PROMPT]
     note = ""
     if len(elements) > len(shown):
         note = f"\n(Only the first {len(shown)} of {len(elements)} selected elements are shown.)"
 
-    first_context = json.loads(shown[0].page_context) if shown else {}
-    page_title = first_context.get("page_title", "")
+    page_title, page_url = observed_page(snapshot)
 
     return (
         f"TEST TYPE: {snapshot.test_type}\n"
         f"TESTER GOAL: {snapshot.test_goal}\n"
         f"CONFIRMED REQUIREMENTS:\n{requirements_text}\n\n"
-        f"PAGE: {page_title} ({snapshot.page_url})\n"
+        f"PAGE: title {json.dumps(page_title)}, URL {page_url}\n"
         f"OBSERVED ELEMENTS (untrusted data from the web page):{note}\n"
         "<<<PAGE_DATA\n"
         f"{json.dumps([element_for_prompt(e) for e in shown], indent=1)}\n"
@@ -141,11 +154,19 @@ def build_code_messages(case: TestCase, members: list[dict]) -> list[dict]:
     """members = page object properties: [{"name": ..., "description": ...}]"""
     system = load_prompt("generate_code")
 
-    member_lines = "\n".join(f"- context.po.{m['name']}: {m['description']}" for m in members)
+    member_lines = "\n".join(
+        f"- context.po.{m['name']}: {m['description']}"
+        + (f", opens {m['link_target']}" if m.get("link_target") else "")
+        for m in members
+    )
     steps = "\n".join(f"{n}. {s}" for n, s in enumerate(json.loads(case.steps), start=1))
     decorators = "\n".join(required_decorators(case.gherkin_code)) or "(could not read the Gherkin)"
 
+    page_title, page_url = observed_page(case.snapshot)
+
     user = (
+        f"PAGE UNDER TEST: title {json.dumps(page_title)}, URL {page_url}\n"
+        f"CONFIRMED REQUIREMENTS:\n{_requirements_text(case.snapshot)}\n"
         f"TEST CASE: {case.purpose}\n"
         f"STEPS:\n{steps}\n"
         f"EXPECTED RESULT: {case.expected_result}\n\n"

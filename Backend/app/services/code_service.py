@@ -4,7 +4,7 @@ from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
 from app.codegen.page_object import build_page_object, describe
-from app.codegen.validation import validate_code
+from app.codegen.validation import align_step_patterns, then_steps, validate_code
 from app.core.config import settings
 from app.core.exceptions import AppError, ConflictError, LLMError
 from app.llm import client as llm_client
@@ -71,6 +71,8 @@ def generate_code(db: Session, user: User, case_id: int, model_name: str | None)
             break  # keep the code from the earlier try, if there is one
 
         code = _clean_code(answer.step_definitions)
+        # put back step text the model changed slightly (quotes, a word)
+        code = align_step_patterns(case.gherkin_code, code)
         validation = validate_code(case.gherkin_code, code, page_object_code, snapshot.elements)
         if validation["ok"]:
             break
@@ -106,7 +108,11 @@ def generate_code(db: Session, user: User, case_id: int, model_name: str | None)
 
 
 def update_code(db: Session, user: User, case_id: int, data: UpdateCodeRequest) -> dict:
-    """Save the tester's manual edits as a new revision."""
+    """Save the tester's manual edits as a new revision.
+
+    Changing a Then step changes what the case expects, so the new revision
+    goes back to case review (Gate 1). Other edits keep the approval.
+    """
     case = test_case_service.get_latest_case(db, user, case_id)
     if test_case_service.case_status(case) != "approved" or not case.python_code:
         raise ConflictError("Only approved cases with generated code can be edited here")
@@ -117,6 +123,12 @@ def update_code(db: Session, user: User, case_id: int, data: UpdateCodeRequest) 
     revision = test_case_service.new_revision(
         db, case, gherkin_code=data.gherkin_code, python_code=data.python_code
     )
+    old_then = then_steps(case.gherkin_code)
+    new_then = then_steps(data.gherkin_code)
+    # unreadable Gherkin counts as changed: we can't tell it expects the same
+    if new_then is None or new_then != old_then:
+        revision.approved_at = None
+        revision.declined_at = None
     db.commit()
     db.refresh(revision)
     return test_case_service.to_response(revision)

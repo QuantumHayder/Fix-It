@@ -4,6 +4,8 @@ import {
   GenerateCodeResponseSchema,
   TestCaseListSchema,
   TestCaseSchema,
+  TestCaseVersionListSchema,
+  VersionDiffSchema,
 } from "./test-cases";
 
 export async function listTestCases(accessToken: string, snapshotId: number, signal?: AbortSignal) {
@@ -65,6 +67,40 @@ export async function updateCode(
     method: "PUT",
     headers: authHeaders(accessToken),
     body: JSON.stringify({ gherkin_code: input.gherkinCode, python_code: input.stepsCode }),
+  });
+  const parsed = TestCaseSchema.safeParse(body);
+  if (!parsed.success) throw new Error("The server returned an invalid test case.");
+  return parsed.data;
+}
+
+// Every revision of one case, newest first (any revision id of the case works)
+export async function listVersions(accessToken: string, caseId: number, signal?: AbortSignal) {
+  const body = await apiRequest("/test-cases/" + caseId + "/versions", {
+    headers: authHeaders(accessToken),
+    signal,
+  });
+  const parsed = TestCaseVersionListSchema.safeParse(body);
+  if (!parsed.success) throw new Error("The server returned an invalid version list.");
+  return parsed.data;
+}
+
+// Text diff from revision fromId (older side) to revision toId
+export async function getVersionDiff(accessToken: string, fromId: number, toId: number, signal?: AbortSignal) {
+  const body = await apiRequest("/test-cases/" + toId + "/diff?against=" + fromId, {
+    headers: authHeaders(accessToken),
+    signal,
+  });
+  const parsed = VersionDiffSchema.safeParse(body);
+  if (!parsed.success) throw new Error("The server returned an invalid diff.");
+  return parsed.data;
+}
+
+// Copies an older revision into a new latest revision. If it tests something
+// different, the case goes back to "proposed" and needs approval again.
+export async function restoreVersion(accessToken: string, caseId: number) {
+  const body = await apiRequest("/test-cases/" + caseId + "/restore", {
+    method: "POST",
+    headers: authHeaders(accessToken),
   });
   const parsed = TestCaseSchema.safeParse(body);
   if (!parsed.success) throw new Error("The server returned an invalid test case.");

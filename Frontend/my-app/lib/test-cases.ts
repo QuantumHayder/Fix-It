@@ -89,3 +89,50 @@ export type TestCase = z.infer<typeof TestCaseSchema>;
 export type GenerateCasesResponse = z.infer<typeof GenerateCasesResponseSchema>;
 export type GenerateCodeResponse = z.infer<typeof GenerateCodeResponseSchema>;
 export type CodeValidation = z.infer<typeof CodeValidationSchema>;
+
+// ---------- versions (GET /test-cases/{id}/versions, /diff, POST /restore) ----------
+
+export const TestCaseVersionSchema = z
+  .object({
+    id: z.number(),
+    version_no: z.number(),
+    previous_version_id: z.number().nullable(),
+    purpose: z.string(),
+    status: z.enum(CASE_STATUSES),
+    has_code: z.boolean(),
+    is_latest: z.boolean(),
+    created_at: z.string(),
+  })
+  .transform((v) => ({
+    id: v.id,
+    versionNo: v.version_no,
+    previousVersionId: v.previous_version_id,
+    purpose: v.purpose,
+    status: v.status,
+    hasCode: v.has_code,
+    isLatest: v.is_latest,
+    createdAt: v.created_at,
+  }));
+
+// newest first
+export const TestCaseVersionListSchema = z.array(TestCaseVersionSchema);
+
+export const VersionDiffSchema = z
+  .object({
+    from_id: z.number(),
+    from_version: z.number(),
+    to_id: z.number(),
+    to_version: z.number(),
+    // only the parts that changed; diff is unified diff text
+    changes: z.array(z.object({ field: z.string(), diff: z.string() })),
+  })
+  .transform((d) => ({
+    fromId: d.from_id,
+    fromVersion: d.from_version,
+    toId: d.to_id,
+    toVersion: d.to_version,
+    changes: d.changes,
+  }));
+
+export type TestCaseVersion = z.infer<typeof TestCaseVersionSchema>;
+export type VersionDiff = z.infer<typeof VersionDiffSchema>;

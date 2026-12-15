@@ -15,6 +15,8 @@ class Snapshot(Base):
     test_goal = Column(Text, nullable=True)
     confirmed_requirements = Column(Text, nullable=True)  # JSON as TEXT
     selected_element_ids = Column(Text, nullable=True)  # JSON list of Element ids the tester picked
+    # JSON list: where links lead, observed on request (see observe_links)
+    link_destinations = Column(Text, nullable=True)
     guideline_version = Column(Text, nullable=True)
     captured_at = Column(Text, nullable=False)  # UTC ISO 8601
     screenshot_path = Column(Text, nullable=True)  # relative to Backend/artifacts

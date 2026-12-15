@@ -11,6 +11,7 @@ from pathlib import Path
 
 from runner_app.inspector import inspect_page
 from runner_app.job_schema import validate_job
+from runner_app.link_observer import observe_links
 from runner_app.test_executor import run_test
 
 
@@ -33,6 +34,13 @@ def main() -> int:
                 screenshot_path=job_dir / "screenshot.png",
                 headless=job.get("headless", False),
                 timeout_ms=job.get("timeout_ms", 30000),
+            )
+        elif job["type"] == "observe_links":
+            result = observe_links(
+                url=job["url"],
+                targets=job["targets"],
+                headless=job.get("headless", False),
+                timeout_ms=job.get("timeout_ms", 15000),
             )
         else:  # "run_test": the backend copied one case bundle into <job_dir>/bundle
             bundle_dir = job_dir / "bundle"

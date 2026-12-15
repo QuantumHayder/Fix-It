@@ -57,7 +57,36 @@ class ScopeRequest(BaseModel):
         return self
 
 
+class ObserveLinksRequest(BaseModel):
+    """Elements whose link targets the runner should open (the tester's current selection)."""
+    element_ids: list[int] = Field(min_length=1, max_length=500)
+
+
 # ---------- responses ----------
+
+class LinkDestination(BaseModel):
+    """Where one observed link leads. Page text is data from the website."""
+    element_id: int
+    element_name: str
+    link_target: str  # the href, as a full URL
+    final_url: str | None  # after redirects; None if the page could not be opened
+    page_title: str | None
+    heading: str | None  # first visible h1, None if the page has none
+    error: str | None
+    observed_at: str
+    # a ready-made requirement the tester can confirm; None when there was an error
+    suggested_requirement: str | None
+
+
+class SkippedLink(BaseModel):
+    element_id: int
+    reason: str
+
+
+class ObserveLinksResponse(BaseModel):
+    destinations: list[LinkDestination]  # the ones observed now
+    skipped: list[SkippedLink]  # selected elements that were not opened, and why
+
 
 class ElementResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
@@ -96,9 +125,10 @@ class SnapshotDetail(SnapshotSummary):
     """Full inspection result: every element, plus the tester's selection."""
     selected_element_ids: list[int] | None
     confirmed_requirements: list[dict] | None
+    link_destinations: list[LinkDestination] | None  # None until links were observed
     elements: list[ElementResponse]
 
-    @field_validator("selected_element_ids", "confirmed_requirements", mode="before")
+    @field_validator("selected_element_ids", "confirmed_requirements", "link_destinations", mode="before")
     @classmethod
     def parse_json_columns(cls, v):
         return _parse_json(v)

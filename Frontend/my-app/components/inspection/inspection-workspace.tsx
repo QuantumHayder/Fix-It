@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useState, type FormEvent } from "react";
 import ElementSelector from "@/components/inspection/element-selector";
+import LinkDestinations from "@/components/inspection/link-destinations";
 import TestOptionsForm, { type TestOptions } from "@/components/inspection/test-options-form";
 import LlmUsagePanel from "@/components/llm/llm-usage-panel";
 import ModelSummaryPanel from "@/components/llm/model-summary-panel";
@@ -71,6 +72,13 @@ function ScopeEditor({ snapshot }: { snapshot: SnapshotDetail }) {
   function changeSelection(ids: number[]) { setSelectedIds(ids); setSaved(false); scopeMutation.reset(); }
   function changeOptions(next: TestOptions) { setOptions(next); setSaved(false); scopeMutation.reset(); }
 
+  // confirmed link facts go below the requirements already typed
+  function addRequirements(lines: string[]) {
+    if (lines.length === 0) return;
+    const current = options.requirementsText.trim();
+    changeOptions({ ...options, requirementsText: (current ? current + "\n" : "") + lines.join("\n") });
+  }
+
   return (
     <div className="space-y-6">
       <div>
@@ -124,6 +132,13 @@ function ScopeEditor({ snapshot }: { snapshot: SnapshotDetail }) {
           )}
         </div>
       </form>
+
+      <LinkDestinations
+        snapshot={snapshot}
+        selectedIds={selectedIds}
+        requirementsText={options.requirementsText}
+        onAddRequirements={addRequirements}
+      />
 
       {/* The model works on the saved scope, so it is only offered after saving */}
       {snapshot.hasScope ? (

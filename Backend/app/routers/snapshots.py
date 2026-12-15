@@ -7,6 +7,8 @@ from app.models.user import User
 from app.routers.dependencies import get_current_user
 from app.schemas.snapshot import (
     InspectRequest,
+    ObserveLinksRequest,
+    ObserveLinksResponse,
     ScopeRequest,
     SnapshotDetail,
     SnapshotSummary,
@@ -67,3 +69,15 @@ def get_screenshot(
 ):
     path = inspection_service.get_screenshot_file(db, current_user, snapshot_id)
     return FileResponse(path, media_type="image/png")
+
+
+
+@router.post("/snapshots/{snapshot_id}/link-destinations", response_model=ObserveLinksResponse)
+def observe_links(
+    snapshot_id: int,
+    data: ObserveLinksRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Opens each selected link's page in the visible browser (blocking, like inspection)."""
+    return inspection_service.observe_links(db, current_user, snapshot_id, data.element_ids)

@@ -10,7 +10,9 @@ from app.schemas.test_case import (
     GenerateCodeRequest,
     GenerateCodeResponse,
     TestCaseResponse,
+    TestCaseVersion,
     UpdateCodeRequest,
+    VersionDiffResponse,
 )
 from app.services import code_service, test_case_service
 
@@ -78,3 +80,36 @@ def update_code(
     current_user: User = Depends(get_current_user),
 ):
     return code_service.update_code(db, current_user, case_id, data)
+
+
+# ---------- versions ----------
+
+@router.get("/test-cases/{case_id}/versions", response_model=list[TestCaseVersion])
+def list_versions(
+    case_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Every revision of this case, newest first. Any revision id works."""
+    return test_case_service.list_versions(db, current_user, case_id)
+
+
+@router.get("/test-cases/{case_id}/diff", response_model=VersionDiffResponse)
+def diff_versions(
+    case_id: int,
+    against: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Text diff from revision `against` (older side) to revision `case_id`."""
+    return test_case_service.diff_versions(db, current_user, against, case_id)
+
+
+@router.post("/test-cases/{case_id}/restore", response_model=TestCaseResponse)
+def restore_version(
+    case_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Copy this older revision into a new latest revision."""
+    return test_case_service.restore_version(db, current_user, case_id)

@@ -4,7 +4,10 @@ import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tansta
 import {
   generateCode,
   generateTestCases,
+  getVersionDiff,
   listTestCases,
+  listVersions,
+  restoreVersion,
   reviewTestCase,
   updateCode,
 } from "@/lib/test-cases-api";
@@ -71,6 +74,38 @@ export function useUpdateCode(snapshotId: number) {
     mutationFn: (input: { caseId: number; gherkinCode: string; stepsCode: string }) =>
       updateCode(accessToken ?? "", input.caseId, input),
     onSuccess: (updated) => replaceCase(queryClient, snapshotId, updated),
+    retry: false,
+  });
+}
+
+
+// Key includes the latest revision id: a new revision (code edit, regenerate,
+// restore) has a new id, so the history reloads by itself.
+export function useCaseVersions(snapshotId: number, latestCaseId: number, enabled: boolean) {
+  const accessToken = useUserInfoStore((s) => s.accessToken);
+  return useQuery({
+    queryKey: ["test-cases", snapshotId, "versions", latestCaseId],
+    queryFn: ({ signal }) => listVersions(accessToken ?? "", latestCaseId, signal),
+    enabled: Boolean(accessToken) && enabled,
+  });
+}
+
+export function useVersionDiff(snapshotId: number, fromId: number | null, toId: number | null) {
+  const accessToken = useUserInfoStore((s) => s.accessToken);
+  return useQuery({
+    queryKey: ["test-cases", snapshotId, "diff", fromId, toId],
+    queryFn: ({ signal }) => getVersionDiff(accessToken ?? "", fromId ?? 0, toId ?? 0, signal),
+    enabled: Boolean(accessToken) && fromId !== null && toId !== null && fromId !== toId,
+    retry: false,
+  });
+}
+
+export function useRestoreVersion(snapshotId: number) {
+  const queryClient = useQueryClient();
+  const accessToken = useUserInfoStore((s) => s.accessToken);
+  return useMutation({
+    mutationFn: (caseId: number) => restoreVersion(accessToken ?? "", caseId),
+    onSuccess: (restored) => replaceCase(queryClient, snapshotId, restored),
     retry: false,
   });
 }

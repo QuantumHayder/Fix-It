@@ -1,3 +1,4 @@
+import difflib
 import json
 import uuid
 
@@ -6,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.core.clock import utc_now_iso
 from app.core.config import settings
-from app.codegen.validation import validate_code
+from app.codegen.validation import then_steps, validate_code
 from app.core.exceptions import AppError, ConflictError, LLMError, NotFoundError
 from app.llm import client as llm_client
 from app.llm.guidelines import load_guidelines
@@ -28,7 +29,7 @@ def case_status(case: TestCase) -> str:
         return "declined"
     return "proposed"
 
-
+# In short: show me each case once, in its newest version.
 def latest_revisions(cases: list[TestCase]) -> list[TestCase]:
     """Each logical case can have several revisions; keep only the newest one."""
     latest = {}
@@ -40,8 +41,18 @@ def latest_revisions(cases: list[TestCase]) -> list[TestCase]:
 
 
 def to_response(case: TestCase) -> dict:
+    """_summary_
+        This turns a TestCase row into the dict the API returns.
+        If the case already has generated Python code, it runs validate_code on it
+    Args:
+        case (TestCase): _description_
+
+    Returns:
+        dict: _description_
+    """
     # cheap static checks, so they are always up to date with the stored code
     validation = None
+    # If the case already has generated Python code, it runs validate_code on it
     if case.python_code:
         validation = validate_code(
             case.gherkin_code, case.python_code, case.page_object_code or "", case.snapshot.elements
@@ -57,7 +68,7 @@ def to_response(case: TestCase) -> dict:
         "expected_result": case.expected_result,
         "gherkin_code": case.gherkin_code,
         "python_code": case.python_code,
-        "page_object_code": case.page_object_code,
+        "page_object_code": case.page_object_code, # page_object_code is the case's Page Object Model (POM) file. The bundle stores it as pages/target_page.py, It's a Python class that represents the page being tested
         "validation": validation,
         "element_ids": sorted(el.id for el in case.elements),
         "status": case_status(case),
@@ -84,7 +95,10 @@ def check_gherkin(text: str) -> list[str]:
 
 
 def _check_case(case: GeneratedCase, allowed_ids: set[int], warnings: list[str]) -> bool:
-    """Ground one proposal in the selection. Returns False if it must be dropped."""
+    """
+        This checks one case the model proposed against what actually exists, so the model can't invent things ("grounding").
+        It returns False when the case must be dropped and adds a line to warnings either way.
+    """
     unknown = [i for i in case.element_ids if i not in allowed_ids]
     if unknown:
         warnings.append(f"'{case.purpose}' used unknown elements {unknown}; removed them.")
@@ -250,3 +264,117 @@ def decline_case(db: Session, user: User, case_id: int) -> dict:
     db.commit()
     db.refresh(case)
     return to_response(case)
+
+
+# ---------- versions: history, diff, restore ----------
+
+def _all_revisions(db: Session, case: TestCase) -> list[TestCase]:
+    """Every revision of the same logical case, newest first."""
+    return (
+        db.query(TestCase)
+        .filter(TestCase.logical_case_id == case.logical_case_id)
+        .order_by(TestCase.version_no.desc())
+        .all()
+    )
+
+
+def list_versions(db: Session, user: User, case_id: int) -> list[dict]:
+    case = get_case(db, user, case_id)
+    revisions = _all_revisions(db, case)
+    return [
+        {
+            "id": r.id,
+            "version_no": r.version_no,
+            "previous_version_id": r.previous_version_id,
+            "purpose": r.purpose,
+            "status": case_status(r),
+            "has_code": bool(r.python_code),
+            "is_latest": i == 0,
+            "created_at": r.created_at,
+        }
+        for i, r in enumerate(revisions)
+    ]
+
+
+def _diff_fields(case: TestCase) -> dict[str, str]:
+    """The parts of a revision the tester can compare, as plain text."""
+    return {
+        "Purpose": case.purpose,
+        "Steps": "\n".join(json.loads(case.steps)),
+        "Expected result": case.expected_result,
+        "Elements": "\n".join(f"#{el.id}" for el in sorted(case.elements, key=lambda e: e.id)),
+        "Gherkin": case.gherkin_code,
+        "Step definitions": case.python_code,
+        "Page object": case.page_object_code or "",
+    }
+
+
+def diff_versions(db: Session, user: User, from_id: int, to_id: int) -> dict:
+    """Text diff between two revisions of the same case (from = older side)."""
+    old = get_case(db, user, from_id)
+    new = get_case(db, user, to_id)
+    if old.logical_case_id != new.logical_case_id:
+        raise AppError("Both versions must belong to the same test case")
+
+    old_fields = _diff_fields(old)
+    new_fields = _diff_fields(new)
+    changes = []
+    for field in old_fields:
+        if old_fields[field] == new_fields[field]:
+            continue
+        lines = difflib.unified_diff(
+            old_fields[field].splitlines(),
+            new_fields[field].splitlines(),
+            fromfile=f"version {old.version_no}",
+            tofile=f"version {new.version_no}",
+            lineterm="",
+        )
+        changes.append({"field": field, "diff": "\n".join(lines)})
+
+    return {
+        "from_id": old.id,
+        "from_version": old.version_no,
+        "to_id": new.id,
+        "to_version": new.version_no,
+        "changes": changes,
+    }
+
+
+def restore_version(db: Session, user: User, case_id: int) -> dict:
+    """Bring back an older revision as a NEW revision on top of the latest one.
+
+    History is never deleted. If the restored version tests something else
+    (purpose, steps, expected result or elements differ from the latest), the
+    case goes back to review: Gate 1 must be passed again. Different Then
+    steps in the Gherkin count as a different expectation too. If only the code
+    differs, the latest approval stays.
+    """
+    old = get_case(db, user, case_id)
+    latest = _all_revisions(db, old)[0]
+    if old.id == latest.id:
+        raise ConflictError("This is already the latest version")
+
+    same_intent = (
+        old.purpose == latest.purpose
+        and old.steps == latest.steps
+        and old.expected_result == latest.expected_result
+        and {el.id for el in old.elements} == {el.id for el in latest.elements}
+        and then_steps(old.gherkin_code) == then_steps(latest.gherkin_code)
+    )
+
+    revision = new_revision(
+        db, latest,
+        purpose=old.purpose,
+        steps=old.steps,
+        expected_result=old.expected_result,
+        gherkin_code=old.gherkin_code,
+        python_code=old.python_code,
+        page_object_code=old.page_object_code,
+    )
+    revision.elements = list(old.elements)
+    if not same_intent:
+        revision.approved_at = None
+        revision.declined_at = None
+    db.commit()
+    db.refresh(revision)
+    return to_response(revision)

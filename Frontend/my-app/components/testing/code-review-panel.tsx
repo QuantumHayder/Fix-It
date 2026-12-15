@@ -77,7 +77,10 @@ export default function CodeReviewPanel({ testCase, snapshotId, onRegenerate, re
       )}
 
       {dirty ? (
-        <p className="text-xs text-hero-muted">Unsaved changes. The checks below are for the saved version.</p>
+        <p className="text-xs text-hero-muted">
+          Unsaved changes. The checks below are for the saved version. Changing a Then step changes what the
+          case expects, so saving sends it back to case review for approval.
+        </p>
       ) : (
         testCase.validation && <ValidationReport validation={testCase.validation} />
       )}

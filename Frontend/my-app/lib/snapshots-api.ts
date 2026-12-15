@@ -1,6 +1,6 @@
 import { apiRequest, authHeaders, parseInput } from "./api-client";
 import {
-  InspectRequestSchema, ScopeRequestSchema, SnapshotDetailSchema, SnapshotSummaryListSchema,
+  InspectRequestSchema, ObserveLinksResponseSchema, ScopeRequestSchema, SnapshotDetailSchema, SnapshotSummaryListSchema,
   type InspectRequest, type ScopeRequest,
 } from "./snapshots";
 
@@ -50,5 +50,18 @@ export async function setScope(accessToken: string, snapshotId: number, input: S
   });
   const parsed = SnapshotDetailSchema.safeParse(body);
   if (!parsed.success) throw new Error("The server returned an invalid inspection result.");
+  return parsed.data;
+}
+
+// Opens each selected link's page in the visible browser (one after another), so it can take a while.
+export async function observeLinks(accessToken: string, snapshotId: number, elementIds: number[]) {
+  if (elementIds.length === 0) throw new Error("Select at least one link.");
+  const body = await apiRequest("/snapshots/" + snapshotId + "/link-destinations", {
+    method: "POST",
+    headers: authHeaders(accessToken),
+    body: JSON.stringify({ element_ids: elementIds }),
+  });
+  const parsed = ObserveLinksResponseSchema.safeParse(body);
+  if (!parsed.success) throw new Error("The server returned invalid link destinations.");
   return parsed.data;
 }

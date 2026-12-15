@@ -65,6 +65,7 @@ export const ElementSchema = z
   })
   .transform((e) => {
     const placeholder = typeof e.attributes.placeholder === "string" ? e.attributes.placeholder : null;
+    const href = typeof e.attributes.href === "string" ? e.attributes.href : null;
     const form = e.page_context.form;
     return {
       id: e.id,
@@ -77,12 +78,48 @@ export const ElementSchema = z
         e.name || e.page_context.label || e.page_context.text || placeholder || e.html_id || "(no name)",
       disabled: e.page_context.disabled ?? false,
       formName: form ? form.id || form.name : null,
+      href, // links only: where it points, as written in the page
       locators: e.locator_candidates,
       recommendedLocator: e.locator_candidates.find((c) => c.recommended) ?? null,
     };
   });
 
 const RequirementSchema = z.object({ id: z.string(), text: z.string() });
+
+// Where one link leads, observed by the runner (POST /snapshots/{id}/link-destinations)
+export const LinkDestinationSchema = z
+  .object({
+    element_id: z.number(),
+    element_name: z.string(),
+    link_target: z.string(),
+    final_url: z.string().nullable(), // null if the page could not be opened
+    page_title: z.string().nullable(),
+    heading: z.string().nullable(),
+    error: z.string().nullable(),
+    observed_at: z.string(),
+    suggested_requirement: z.string().nullable(),
+  })
+  .transform((d) => ({
+    elementId: d.element_id,
+    elementName: d.element_name,
+    linkTarget: d.link_target,
+    finalUrl: d.final_url,
+    pageTitle: d.page_title,
+    heading: d.heading,
+    error: d.error,
+    observedAt: d.observed_at,
+    suggestedRequirement: d.suggested_requirement,
+  }));
+
+export const ObserveLinksResponseSchema = z
+  .object({
+    destinations: z.array(LinkDestinationSchema),
+    skipped: z.array(z.object({ element_id: z.number(), reason: z.string() })),
+  })
+  .transform((r) => ({
+    destinations: r.destinations,
+    skipped: r.skipped.map((s) => ({ elementId: s.element_id, reason: s.reason })),
+  }));
 
 const snapshotSummaryFields = {
   id: z.number(),
@@ -120,12 +157,14 @@ export const SnapshotDetailSchema = z
     ...snapshotSummaryFields,
     selected_element_ids: z.array(z.number()).nullable(),
     confirmed_requirements: z.array(RequirementSchema).nullable(),
+    link_destinations: z.array(LinkDestinationSchema).nullable().optional(), // null until observed
     elements: z.array(ElementSchema),
   })
   .transform((s) => ({
     ...toSummary(s),
     selectedElementIds: s.selected_element_ids ?? [],
     requirements: s.confirmed_requirements ?? [],
+    linkDestinations: s.link_destinations ?? [],
     elements: s.elements,
   }));
 
@@ -135,3 +174,5 @@ export type ScopeRequest = z.input<typeof ScopeRequestSchema>;
 export type InspectedElement = z.infer<typeof ElementSchema>;
 export type SnapshotSummary = z.infer<typeof SnapshotSummarySchema>;
 export type SnapshotDetail = z.infer<typeof SnapshotDetailSchema>;
+export type LinkDestination = z.infer<typeof LinkDestinationSchema>;
+export type ObserveLinksResponse = z.infer<typeof ObserveLinksResponseSchema>;

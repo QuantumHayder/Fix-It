@@ -6,11 +6,14 @@ same "parse" matcher behave uses by default, so a step that matches here
 also matches when behave runs it.
 """
 import ast
+import difflib
 import json
+import re
 
 import parse
 from behave.parser import ParserError, parse_feature
 
+from app.codegen.page_object import link_target
 from app.models.element import Element
 
 STEP_DECORATORS = {"given", "when", "then", "step"}
@@ -121,6 +124,223 @@ def _checks_something(function: ast.FunctionDef) -> bool:
     return False
 
 
+def _gherkin_steps(feature) -> list:
+    """All steps of the feature (background first). And/But already have the
+    type of the step before them."""
+    steps = list(feature.background.steps) if feature.background else []
+    for scenario in feature.walk_scenarios():
+        steps += scenario.steps
+    return steps
+
+
+def _binds(definition: dict, step) -> bool:
+    """Same rule behave uses: same step type and the "parse" pattern matches."""
+    if definition["type"] not in (step.step_type, "step"):
+        return False
+    try:
+        return bool(parse.compile(definition["pattern"]).parse(step.name))
+    except ValueError:
+        return False
+
+
+def then_steps(gherkin_code: str) -> list[str] | None:
+    """The Then steps (with their And/But steps): what the case expects.
+    None if the Gherkin can't be read."""
+    try:
+        feature = parse_feature(gherkin_code)
+    except ParserError:
+        return None
+    if feature is None:
+        return None
+    return [s.name for s in _gherkin_steps(feature) if s.step_type == "then"]
+
+
+# ---------- evidence: checked values must come from somewhere ----------
+
+def _evidence(gherkin_code: str, elements: list[Element]) -> dict:
+    """What a checked value may be copied from.
+
+    any:          Gherkin + requirements + everything observed (lower-case text)
+    requirements: the confirmed requirements only (lower-case text)
+    titles/urls:  page titles and URLs the inspection really saw
+                  (the inspected page, and where each observed link goes)
+    """
+    gherkin_and_observed = [gherkin_code]
+    requirements = []
+    titles = set()
+    urls = set()
+    if elements:
+        # not snapshot.page_url: it is stored without the "/" the browser adds,
+        # and only the browser's form passes to_have_url
+        snapshot = elements[0].snapshot
+        for req in json.loads(snapshot.confirmed_requirements or "[]"):
+            requirements.append(req.get("text", ""))
+    for el in elements:
+        context = json.loads(el.page_context)
+        if context.get("page_title"):
+            titles.add(context["page_title"])
+        if context.get("page_url"):
+            urls.add(context["page_url"])
+        if link_target(el):
+            urls.add(link_target(el))
+        gherkin_and_observed += [el.name or "", el.html_id or "", str(context.get("text") or ""),
+                                 str(context.get("label") or "")]
+        gherkin_and_observed += [str(v) for v in json.loads(el.attributes).values()]
+    requirements_text = "\n".join(requirements).lower()
+    observed = "\n".join(gherkin_and_observed + sorted(titles) + sorted(urls)).lower()
+    return {
+        "any": observed + "\n" + requirements_text,
+        "requirements": requirements_text,
+        "titles": titles,
+        "urls": urls,
+    }
+
+
+def _is_re_compile(node: ast.AST) -> bool:
+    return (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "compile" and isinstance(node.func.value, ast.Name)
+            and node.func.value.id == "re")
+
+
+def _checked_values(tree: ast.Module) -> list[dict]:
+    """Every string inside an assert or an expect(...).to_xxx(...) call:
+    {"line", "value", "kind" ("to_have_title", "to_have_url", other method or "assert"), "regex"}"""
+    values = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assert):
+            kind, sources = "assert", [node.test]
+        elif (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+              and isinstance(node.func.value, ast.Call)
+              and isinstance(node.func.value.func, ast.Name) and node.func.value.func.id == "expect"):
+            # not_to_have_title is checked like to_have_title
+            kind = node.func.attr.removeprefix("not_")
+            sources = node.args + [k.value for k in node.keywords]  # the expected values
+        else:
+            continue
+        for source in sources:
+            regex = _is_re_compile(source)
+            for sub in ast.walk(source):
+                if isinstance(sub, ast.Constant) and isinstance(sub.value, str):
+                    values.append({"line": sub.lineno, "value": sub.value, "kind": kind, "regex": regex})
+    return values
+
+
+def _literal_pieces(value: str) -> list[str]:
+    """Regex characters split a value into the literal text it must contain."""
+    return [p.strip() for p in re.split(r"[\\^$.*+?()\[\]{}|]+", value.lower()) if len(p.strip()) >= 2]
+
+
+def _check_evidence(tree: ast.Module, gherkin_code: str, elements: list[Element], errors: list[str]) -> None:
+    """A checked value nobody observed or confirmed is a guess, so the test
+    would check the wrong thing.
+
+    - Page titles and URLs must come from the inspection or a confirmed
+      requirement. The Gherkin does not count here: the model writes the
+      Gherkin too, and it tends to guess the title of the page a link opens.
+    - A plain (non-regex) URL or title must match exactly, because
+      to_have_url / to_have_title compare the whole text ("/" included).
+    - Other values (text, input values, ...) may also come from the Gherkin.
+    """
+    ev = _evidence(gherkin_code, elements)
+    for item in _checked_values(tree):
+        line, value = item["line"], item["value"]
+        if not value.strip():
+            continue
+
+        if item["kind"] in ("to_have_title", "to_have_url"):
+            is_title = item["kind"] == "to_have_title"
+            observed = ev["titles"] if is_title else ev["urls"]
+            if item["regex"]:
+                source = "\n".join(observed).lower() + "\n" + ev["requirements"]
+                ok = all(p in source for p in _literal_pieces(value))
+            else:
+                ok = value in observed or value.lower() in ev["requirements"]
+            if ok:
+                continue
+            if is_title:
+                seen = ", ".join(repr(t) for t in sorted(ev["titles"])) or "none"
+                errors.append(
+                    f"Evidence: line {line} checks the page title {value!r}, but the inspection only saw "
+                    f"the title {seen} and no confirmed requirement states it. The titles of other pages "
+                    "are unknown: check the URL instead, or add the title to the requirements."
+                )
+            else:
+                hint = ""
+                for url in sorted(ev["urls"]):
+                    if url.rstrip("/") == value.rstrip("/"):
+                        hint = f" The browser reports it as {url!r}; the URL check compares the whole text."
+                errors.append(
+                    f"Evidence: line {line} checks the URL {value!r}, which is not the inspected page, "
+                    f"not where an observed link goes, and not in a confirmed requirement.{hint}"
+                )
+            continue
+
+        missing = [p for p in _literal_pieces(value) if p not in ev["any"]]
+        if missing:
+            errors.append(
+                f"Evidence: line {line} checks {value!r}, which is not in the Gherkin, "
+                "the confirmed requirements or the inspected page"
+            )
+
+
+# how similar a model pattern must be to a Gherkin step to be corrected (0..1)
+ALIGN_MIN_SIMILARITY = 0.6
+
+
+def align_step_patterns(gherkin_code: str, python_code: str) -> str:
+    """Fix step patterns the model copied almost, but not exactly, from the Gherkin.
+
+    Small models often change quotes ('Cart' -> "Cart") or a word
+    ("redirected to" -> "see") in the decorator text, so the step no longer
+    binds. For each definition that binds no step, this puts back the text of
+    the most similar unbound Gherkin step of the same type. Only the decorator
+    string changes; the function body stays as the model wrote it, and
+    validate_code still checks the result.
+    """
+    try:
+        feature = parse_feature(gherkin_code)
+        tree = ast.parse(python_code)
+    except (ParserError, SyntaxError):
+        return python_code  # validate_code will report these
+    if feature is None:
+        return python_code
+
+    definitions = _step_definitions(tree, [])
+    steps = _gherkin_steps(feature)
+    unused = [d for d in definitions if not any(_binds(d, s) for s in steps)]
+    unbound = [s for s in steps if not any(_binds(d, s) for d in definitions)]
+
+    # every (similarity, definition, step) pair of the same type, best first
+    pairs = []
+    for i, d in enumerate(unused):
+        for j, s in enumerate(unbound):
+            if d["type"] == s.step_type:
+                ratio = difflib.SequenceMatcher(None, d["pattern"], s.name).ratio()
+                pairs.append((ratio, i, j))
+    pairs.sort(reverse=True)
+
+    # each definition and each step is used at most once
+    replacements = []  # (line number, start column, end column, new text)
+    taken_defs, taken_steps = set(), set()
+    for ratio, i, j in pairs:
+        if ratio < ALIGN_MIN_SIMILARITY or i in taken_defs or j in taken_steps:
+            continue
+        taken_defs.add(i)
+        taken_steps.add(j)
+        for deco in unused[i]["function"].decorator_list:
+            arg = deco.args[0] if isinstance(deco, ast.Call) and deco.args else None
+            if (isinstance(arg, ast.Constant) and arg.value == unused[i]["pattern"]
+                    and arg.lineno == arg.end_lineno):
+                replacements.append((arg.lineno, arg.col_offset, arg.end_col_offset, repr(unbound[j].name)))
+
+    # ast columns are UTF-8 byte offsets; replace from the end so offsets stay valid
+    lines = python_code.splitlines(keepends=True)
+    for lineno, start, end, text in sorted(replacements, reverse=True):
+        raw = lines[lineno - 1].encode("utf-8")
+        lines[lineno - 1] = (raw[:start] + text.encode("utf-8") + raw[end:]).decode("utf-8")
+    return "".join(lines)
+
+
 def validate_code(gherkin_code: str, python_code: str, page_object_code: str,
                   elements: list[Element]) -> dict:
     """Returns {"ok": bool, "errors": [...], "warnings": [...]}."""
@@ -151,6 +371,7 @@ def validate_code(gherkin_code: str, python_code: str, page_object_code: str,
         return {"ok": False, "errors": errors, "warnings": warnings}
 
     _check_safety(tree, member_names, errors)
+    _check_evidence(tree, gherkin_code, elements, errors)
     definitions = _step_definitions(tree, errors)
     if not definitions:
         errors.append("Step code: no @given/@when/@then step definitions found")
@@ -172,10 +393,7 @@ def validate_code(gherkin_code: str, python_code: str, page_object_code: str,
     # 4. Bindings: every Gherkin step matches exactly one definition
     used = set()
     if feature is not None:
-        steps = list(feature.background.steps) if feature.background else []
-        for scenario in feature.walk_scenarios():
-            steps += scenario.steps
-        for step in steps:
+        for step in _gherkin_steps(feature):
             matches = [
                 d for d in definitions
                 if d["type"] in (step.step_type, "step") and d["matcher"] and d["matcher"].parse(step.name)

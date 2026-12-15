@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { getSnapshot, inspectWebsite, listSnapshots, setScope } from "@/lib/snapshots-api";
+import { getSnapshot, inspectWebsite, listSnapshots, observeLinks, setScope } from "@/lib/snapshots-api";
 import type { InspectRequest, ScopeRequest } from "@/lib/snapshots";
 import { useUserInfoStore } from "@/stores/user-info-store";
 
@@ -53,5 +53,16 @@ export function useSetScope(snapshotId: number) {
       queryClient.invalidateQueries({ queryKey: ["snapshots", "website", snapshot.websiteId] });
     },
     retry: false,
+  });
+}
+
+export function useObserveLinks(snapshotId: number) {
+  const queryClient = useQueryClient();
+  const accessToken = useUserInfoStore((s) => s.accessToken);
+  return useMutation({
+    mutationFn: (elementIds: number[]) => observeLinks(accessToken ?? "", snapshotId, elementIds),
+    // the snapshot now stores the new destinations
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["snapshots", snapshotId] }),
+    retry: false, // never open the browser twice by accident
   });
 }

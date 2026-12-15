@@ -77,3 +77,31 @@ class GenerateCodeResponse(BaseModel):
     skipped_elements: list[str]
     # first try, plus a fix-up call if the first answer failed validation
     calls: list[LLMCallResponse]
+
+
+# ---------- versions ----------
+
+class TestCaseVersion(BaseModel):
+    """One revision in a case's history (short form, without the code)."""
+    __test__ = False
+    id: int
+    version_no: int
+    previous_version_id: int | None
+    purpose: str
+    status: CaseStatus
+    has_code: bool
+    is_latest: bool
+    created_at: str
+
+
+class FieldDiff(BaseModel):
+    field: str  # e.g. "Gherkin" or "Step definitions"
+    diff: str  # unified diff text, lines start with " ", "+" or "-"
+
+
+class VersionDiffResponse(BaseModel):
+    from_id: int
+    from_version: int
+    to_id: int
+    to_version: int
+    changes: list[FieldDiff]  # only the fields that differ
