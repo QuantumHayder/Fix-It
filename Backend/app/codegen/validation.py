@@ -18,11 +18,24 @@ from app.models.element import Element
 
 STEP_DECORATORS = {"given", "when", "then", "step"}
 ALLOWED_IMPORTS = {"behave", "playwright.sync_api", "re"}
-# things step code must never call
+# builtins step code must never use, called or not (f = eval; f(...) is caught too)
 FORBIDDEN_CALLS = {
     "eval", "exec", "open", "compile", "__import__", "input", "breakpoint",
     "getattr", "setattr", "delattr", "globals", "locals", "vars", "use_step_matcher",
 }
+# Playwright methods that read or write files on this computer, run scripts in
+# the page, or open other pages/browsers. Also str.format: "{0.__class__}".format(x)
+# hides a "__" lookup inside a string, where the attribute check can't see it.
+FORBIDDEN_METHODS = {
+    "set_input_files", "screenshot", "pdf", "save_as",
+    "new_page", "new_context", "new_cdp_session", "launch", "connect", "connect_over_cdp",
+    "expose_function", "expose_binding", "add_init_script", "add_script_tag", "add_style_tag",
+    "evaluate_handle", "eval_on_selector", "eval_on_selector_all", "wait_for_function",
+    "format", "format_map",
+}
+# what step code may use from behave's context. The rest (browser, playwright,
+# the result record fixit, ...) belongs to the fixed environment.py.
+ALLOWED_CONTEXT_ATTRIBUTES = {"page", "po", "table", "text"}
 # elements must come from the page object, and only the page object opens the page
 RAW_PAGE_METHODS = {
     "locator", "get_by_role", "get_by_text", "get_by_label", "get_by_placeholder",
@@ -106,10 +119,14 @@ def _check_safety(tree: ast.Module, member_names: set[str], errors: list[str]) -
         elif isinstance(node, ast.ImportFrom):
             if node.module not in ALLOWED_IMPORTS:
                 errors.append(f"Line {node.lineno}: import from '{node.module}' is not allowed")
+        elif isinstance(node, ast.Name):
+            # any use of a forbidden builtin or a "__" name, not only a direct call
+            if node.id in FORBIDDEN_CALLS:
+                errors.append(f"Line {node.lineno}: '{node.id}' is not allowed in step code")
+            elif node.id.startswith("__"):
+                errors.append(f"Line {node.lineno}: access to '{node.id}' is not allowed")
         elif isinstance(node, ast.Call):
             func = node.func
-            if isinstance(func, ast.Name) and func.id in FORBIDDEN_CALLS:
-                errors.append(f"Line {node.lineno}: '{func.id}()' is not allowed in step code")
             if isinstance(func, ast.Attribute) and func.attr in RAW_PAGE_METHODS:
                 errors.append(
                     f"Line {node.lineno}: '.{func.attr}()' is not allowed; "
@@ -118,6 +135,17 @@ def _check_safety(tree: ast.Module, member_names: set[str], errors: list[str]) -
         elif isinstance(node, ast.Attribute):
             if node.attr.startswith("__"):
                 errors.append(f"Line {node.lineno}: access to '{node.attr}' is not allowed")
+            elif node.attr in FORBIDDEN_METHODS:
+                errors.append(
+                    f"Line {node.lineno}: '.{node.attr}' is not allowed in step code; "
+                    "use only the page object, its actions and expect(...)"
+                )
+            elif (isinstance(node.value, ast.Name) and node.value.id == "context"
+                  and node.attr not in ALLOWED_CONTEXT_ATTRIBUTES):
+                errors.append(
+                    f"Line {node.lineno}: 'context.{node.attr}' is not allowed; "
+                    "step code may only use context.page and context.po"
+                )
             elif _is_context_po(node.value) and node.attr not in member_names | {"open"}:
                 errors.append(
                     f"Line {node.lineno}: 'context.po.{node.attr}' is not an element of the page object"

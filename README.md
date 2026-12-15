@@ -211,9 +211,10 @@ python -c "import sqlite3; c=sqlite3.connect('file:FixIt.db?mode=ro', uri=True);
 
 * **Separate runner process.** Every browser job runs in its own `python -m runner_app.main` process with a timeout, so a crash or hung page never takes down the backend. Only one browser job runs at a time (`409` otherwise).
 * **No secrets in the runner.** `JWT_SECRET` and the database URL are removed from the runner's environment.
+* **Minimal environment for test code.** The behave process that runs generated code gets only the variables Python, Playwright and the browser need to start (Windows system, temp and user folders; the display on Linux). Its `PATH` holds only Python's own folder, so no other program can be started by name (`runner_app/test_executor.py`).
 * **Target restriction.** Pages must have the same scheme and host as the registered website, checked by the backend and again by the runner (`job_schema.py`). During inspection, link observation and test runs, page navigations to other hosts are blocked; link observation and test runs also block known ad and tracker hosts.
 * **Fixed job types.** The runner accepts only `inspect`, `run_test` and `observe_links`, with bounded timeouts.
-* **Generated code is checked before it can run.** Static checks only (the code is never imported by the backend): Gherkin parser, Python `ast`, every step bound to exactly one definition, imports limited to `behave`, `playwright.sync_api` and `re`, elements used only through the page object, page-object locators must be observed and unique, `Then` steps must assert.
+* **Generated code is checked before it can run.** Static checks only (the code is never imported by the backend): Gherkin parser, Python `ast`, every step bound to exactly one definition, imports limited to `behave`, `playwright.sync_api` and `re`; no `open`, `eval`, `exec`, `compile`, `__import__`, `getattr`/`setattr` (called or merely referenced) and no `__` names or attributes; no Playwright methods that read or write local files, run scripts or open other pages (`set_input_files`, `screenshot`, `pdf`, `save_as`, `new_page`, `launch`, `evaluate_handle`, …) and no `str.format`; from behave's `context` only `page`, `po`, `table` and `text`, so step code can't reach the browser objects or change the result record; elements used only through the page object, page-object locators must be observed and unique, `Then` steps must assert.
 * **Frozen bundles.** The approved files are hashed; a changed file blocks the run.
 * **Page content is data.** Prompts wrap page text in `<<<PAGE_DATA … PAGE_DATA>>>` and tell the model it is data, not instructions; the model's answers are validated against the observed elements; element IDs outside the tester's selection are removed with a warning.
 
@@ -221,7 +222,7 @@ python -c "import sqlite3; c=sqlite3.connect('file:FixIt.db?mode=ro', uri=True);
 
 ## 8. Limitations
 
-* **No OS-level sandbox.** The runner is a separate process, not a container. Generated test code runs with the current user's permissions; the import and AST checks above reduce the risk but are not a sandbox.
+* **No OS-level sandbox.** The runner is a separate process, not a container. Filesystem access and host commands are controlled by the code checks and the minimal environment above, which close the obvious ways out, but generated test code still runs with the current user's permissions and there are no CPU/memory limits. A container would be the real sandbox.
 * **One page per inspection, main frame only.** Elements inside iframes are not inspected. At most 300 visible interactive elements are recorded per page.
 * **Inspection is synchronous.** The request waits for the browser (up to 90 s). Test runs are asynchronous and polled.
 * **Link targets** are observed by opening the link's `href`; links that only run JavaScript are not covered.
