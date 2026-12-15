@@ -386,7 +386,7 @@ Code generation (`Backend/app/codegen/`): the **page object** is built from the 
 
 Maintenance (`maintenance_service`): a rescan is a new snapshot of the same page, linked by `previous_snapshot_id`. Each old element is scored against every new element of the same kind by evidence (test-id attributes, `id`, accessible name, `href`, other attributes, label, form); a match needs `MIN_SCORE` (4), and a second candidate within `AMBIGUOUS_GAP` (1) of the best makes it `ambiguous`. If the old locator still finds one element of the same kind and no other candidate clearly beats it, the element is `unchanged`; if the best match has no unique locator, it is reported as `missing`. A candidate is only usable if it has a locator that finds exactly that element. No model is called.
 
-Not built: a dashboard metrics endpoint (the dashboard pass rate and recent runs are still placeholders).
+Dashboard: no separate endpoint. The pass rate is computed in the frontend (`overallPassRate` in `lib/runs.ts`) from `GET /websites/{id}/runs` of every website: passed / (passed + failed) over all runs, 1 decimal, "No results" when both are 0. A recent-runs list is not built.
 
 ---
 
@@ -401,7 +401,7 @@ Fix-It/
 ├── docs/project-spec.md                 ✅ this file
 ├── GenAI_Fall26_project.pdf, Testing_Assistant_Project_Report.pdf, Web_Testing_Assistant_Architecture.pdf
 ├── Backend/
-│   ├── .env / .env.example              ✅ (.env tracked on purpose; .env.example still empty)
+│   ├── .env                             ✅ (tracked on purpose; variables listed in the README)
 │   ├── requirements.txt                 ✅
 │   ├── alembic.ini, migrations/         ✅ 6 revisions
 │   ├── FixIt.db                         ✅ SQLite (tracked on purpose)
@@ -439,8 +439,7 @@ Fix-It/
     │   ├── auth/ layout.tsx login/page.tsx register/page.tsx   ✅
     │   └── (workspace)/
     │       ├── layout.tsx (auth guard), error.tsx   ✅
-    │       ├── loading.tsx                          🟡
-    │       ├── dashboard/page.tsx                   ✅ URL form, website count; pass rate placeholder
+    │       ├── dashboard/page.tsx                   ✅ URL form, website count, pass rate
     │       └── websites/[websiteId]/
     │           ├── page.tsx                         ✅ website details, rename, snapshots, runs
     │           ├── snapshots/[snapshotId]/inspect/page.tsx      ✅ element list, scope form, link destinations, summary, usage
@@ -451,11 +450,10 @@ Fix-It/
     │   ├── auth/ login-form register-form           ✅
     │   ├── layout/ site-header site-footer website-sidebar workspace-header   ✅
     │   ├── websites/ website-details snapshot-list run-list   ✅
-    │   ├── ui/ button input select modal            🟡 empty
-    │   ├── dashboard/ website-url-form metric-card   ✅   recent-runs   🟡 empty
+    │   ├── dashboard/ website-url-form metric-card   ✅
     │   ├── inspection/ new-inspection-form inspection-workspace element-selector test-options-form link-destinations   ✅
     │   ├── testing/ test-case-workspace test-case-card case-edit-form code-editor code-review-panel diff-lines version-history approval-controls run-approval   ✅
-    │   ├── chat/ model-selector clarification-panel   ✅   chat-panel message-list   🟡 empty
+    │   ├── chat/ model-selector clarification-panel   ✅
     │   ├── llm/ model-summary-panel llm-usage-panel   ✅
     │   ├── results/ run-summary run-details case-result-card evidence-viewer status-badge   ✅
     │   └── maintenance/ maintenance-workspace repair-card rescan-button status-styles   ✅
@@ -496,11 +494,11 @@ Fix-It/
 7. **Pass rate:** `passed / (passed + failed) × 100`; show `error` and `skipped` separately; show "No results" when `passed + failed = 0`.
 8. **Separate timing:** `LLMCall.duration_ms` is model time; `TestRun`/`TestResult` durations are browser time. Show per-call tokens and time and the page average (`GET /snapshots/{id}/llm-calls`). Label `estimated`/`unavailable` token counts. Exclude cached results from averages. The app has no result cache, so every logged call is fresh; failed calls are excluded from the average.
 9. **Long-running jobs:** test execution returns a queued run immediately and is polled every 2 s (`hooks/api/use-runs.ts`). Inspection is currently synchronous by decision (single page, ≤ 90 s, one browser job at a time); the frontend must show a blocking progress state and handle `409` and timeout errors. Interrupted runs must end as `error` or `cancelled`.
-10. **Model benchmarking:** pull models before demos; record model name, digest, hardware, tokens, latency for `qwen2.5-coder:7b` and the 1.5B fallback. ⬜ Fill in the table in README section 6.
+10. **Model benchmarking:** pull models before demos; record model name, digest, hardware, tokens, latency for `qwen2.5-coder:7b` and the 1.5B fallback. ✅ for `qwen2.5-coder:7b` (README section 6: RTX 4060 8 GB, cases 15.5 s, code 3.9 s on average); the 1.5B fallback is not installed or benchmarked.
 11. **Build sequence and status:**
-    * Step 1: auth ✅, websites ✅ (backend + frontend), dashboard 🟡 (website count ✅; pass rate and recent runs from runs ⬜).
+    * Step 1: auth ✅, websites ✅ (backend + frontend), dashboard ✅ (website count, pass rate over all runs; recent-runs list not built).
     * Step 2: inspection and element/goal selection ✅ (backend + frontend). Decision: the UI shows an element **list** with checkboxes instead of a screenshot overlay; the screenshot is still saved as evidence.
     * Step 3: model summary and usage/timing display ✅ (completes Phase 1); case generation ✅, clarification questions ✅, case editing ✅, Gate 1 ✅.
     * Step 4: code generation ✅, static validation ✅, Monaco review and manual edits ✅, Gate 2 with bundle hash ✅, execution with evidence ✅, rerun with fresh approval ✅.
     * Step 5: website history ✅, versions/diffs/restore ✅, link observation ✅, rescan comparison and repairs ✅, Gate 3 ✅.
-    * Step 6 (submission): README setup/limitations ✅, benchmark numbers ⬜, end-to-end rehearsal on a site and its modified copy ⬜, demo recording ⬜, exported cases/code/run evidence/usage logs ⬜.
+    * Step 6 (submission): README setup/limitations ✅, benchmark numbers ✅, end-to-end rehearsal on a site and its modified copy ⬜, demo recording ⬜, exported cases/code/run evidence/usage logs ⬜.

@@ -137,6 +137,19 @@ export function formatPassRate(passRate: number | null) {
   return passRate === null ? "No results" : passRate + "%";
 }
 
+// Pass rate over the results of many runs, rounded like the backend (1 decimal).
+// null = nothing passed or failed yet.
+export function overallPassRate(runs: { counts: { passed: number; failed: number } }[]) {
+  let passed = 0;
+  let failed = 0;
+  for (const run of runs) {
+    passed += run.counts.passed;
+    failed += run.counts.failed;
+  }
+  if (passed + failed === 0) return null;
+  return Math.round((passed / (passed + failed)) * 1000) / 10;
+}
+
 export type RunStatus = (typeof RUN_STATUSES)[number];
 export type ResultStatus = (typeof RESULT_STATUSES)[number];
 export type RunPreview = z.infer<typeof RunPreviewSchema>;

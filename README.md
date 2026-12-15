@@ -75,7 +75,7 @@ Run these once, from the project root.
 
 ```powershell
 ollama pull qwen2.5-coder:7b
-ollama pull qwen2.5-coder:1.5b   # optional smaller fallback
+ollama pull qwen2.5-coder:1.5b   # optional smaller fallback (not benchmarked)
 ```
 
 Ollama must be running (`ollama serve`, or the Ollama desktop app) whenever you use the assistant.
@@ -175,7 +175,7 @@ This follows the brief's required demonstration sequence.
 | Item | Value |
 | :--- | :--- |
 | Runtime | Ollama, local, free |
-| Default model | `qwen2.5-coder:7b` (fallback `qwen2.5-coder:1.5b`); any installed Ollama model can be chosen per call in the UI |
+| Default model | `qwen2.5-coder:7b`: Qwen2.5-Coder, 7.6B parameters, Q4_K_M quantization, 4.7 GB, digest `dae161e27b0e`, Apache 2.0. Any installed Ollama model can be chosen per call in the UI (`qwen2.5-coder:1.5b` is an optional smaller fallback, not benchmarked) |
 | Settings | temperature 0.2, context 8192 tokens, timeout 180 s |
 | Output format | JSON schema sent to Ollama (`format`), answer validated again with Pydantic |
 | Model calls | `inspection` (summary), `cases` (test case proposals), `code` (behave steps, plus at most one automatic fix-up call if validation fails) |
@@ -185,15 +185,25 @@ This follows the brief's required demonstration sequence.
 
 **Reused vs fresh results.** The assistant has no result cache: every model call shown is a fresh call. Ollama may reuse its own prompt cache internally, which is why some token counts are labelled `estimated`.
 
-**Hardware and measured performance.** Fill in before submission from the usage table (`GET /snapshots/{id}/llm-calls`):
+**Hardware.** Laptop with an Intel Core i7-14650HX, 32 GB RAM, and an NVIDIA GeForce RTX 4060 GPU with 8 GB VRAM (50 W power limit), on Windows 11.
 
-| Machine | GPU / VRAM | Model | Purpose | Avg response time | Avg input / output tokens |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| _fill in_ | _fill in_ | `qwen2.5-coder:7b` | cases | _fill in_ | _fill in_ |
-| _fill in_ | _fill in_ | `qwen2.5-coder:7b` | code | _fill in_ | _fill in_ |
-| _fill in_ | _fill in_ | `qwen2.5-coder:1.5b` | cases | _fill in_ | _fill in_ |
+**Measured performance.** These numbers come from the 28 successful model calls logged in `LLMCall` between 2026-11-20 and 2026-12-15, all with `qwen2.5-coder:7b` on the machine above. All token counts were reported by Ollama (`runtime`); none were estimated. No call failed.
 
-**Limits.** No rate limits (local model). One model call at a time per request; the first call after a pause is slower because Ollama loads the model into memory. A 7B model at 4-bit quantization needs roughly 5–6 GB of VRAM. Prompts include at most 60 selected elements to stay inside the context window.
+| Purpose | Calls | Avg response time | Min – max | Avg input / output tokens |
+| :--- | ---: | ---: | ---: | ---: |
+| `cases` (test case proposals) | 5 | 15.5 s | 14.2 – 18.0 s | 4 893 / 495 |
+| `code` (behave step definitions) | 22 | 3.9 s | 2.7 – 5.7 s | 1 604 / 134 |
+| `inspection` (selection summary) | 1 | 84.3 s | n/a | 4 811 / 1 515 |
+
+The single `inspection` call is not representative. It was the first call of a session, so its time probably includes loading the model into GPU memory, and it produced a long answer. Most of the response time goes into generating the output: `cases` produce about 4× more output tokens than `code` and take about 4× longer.
+
+To repeat the measurement from `Backend\` (read-only):
+
+```powershell
+python -c "import sqlite3; c=sqlite3.connect('file:FixIt.db?mode=ro', uri=True); [print(r) for r in c.execute('SELECT model_name, purpose, COUNT(*), ROUND(AVG(duration_ms)/1000.0,1), ROUND(AVG(input_tokens)), ROUND(AVG(output_tokens)) FROM LLMCall WHERE status=\'success\' GROUP BY model_name, purpose')]"
+```
+
+**Limits.** No rate limits (local model). One model call at a time per request; the first call after a pause is slower because Ollama loads the model into memory. The 4.7 GB Q4_K_M model fits in the 8 GB of VRAM, together with the 8 192-token context. Prompts include at most 60 selected elements to stay inside the context window.
 
 ---
 
@@ -218,7 +228,7 @@ This follows the brief's required demonstration sequence.
 * **Maintenance is rule-based.** Matching scores evidence (test id, id, accessible name, href, attributes, label, form). Missing elements are reported, not repaired; repairs change locators only, never steps or assertions. An earlier version can only be restored onto the same inspection, because its locators belong to that page.
 * **Small local model.** A 7B model sometimes writes invalid or weak code. The assistant gives it one automatic fix-up attempt, then the tester edits the code or regenerates.
 * **Test types** are `smoke` and `regression` only.
-* **Dashboard** pass rate and recent runs are not connected to run results yet; results are shown on the run pages and the website history page.
+* **Dashboard** shows the website count and the overall pass rate (all runs of all websites); there is no recent-runs list there; runs are listed on each website's history page.
 * **Local single-machine setup.** SQLite, JWT without refresh tokens (60-minute sessions), backend and runner on the same machine.
 
 ---

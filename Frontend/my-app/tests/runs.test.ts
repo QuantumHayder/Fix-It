@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, test } from "node:test";
 import { ApiError } from "../lib/api-client";
-import { formatPassRate } from "../lib/runs";
+import { formatPassRate, overallPassRate } from "../lib/runs";
 import { createRun, fetchResultFile, getRun, listWebsiteRuns, previewRun } from "../lib/runs-api";
 
 const API_URL = "http://localhost:8000";
@@ -161,4 +161,12 @@ test("fetchResultFile reports a missing file", async () => {
 test("formatPassRate shows No results when nothing passed or failed", () => {
   assert.equal(formatPassRate(null), "No results");
   assert.equal(formatPassRate(66.7), "66.7%");
+});
+
+test("overallPassRate adds up passed and failed over all runs", () => {
+  const run = (passed: number, failed: number) => ({ counts: { passed, failed } });
+  assert.equal(overallPassRate([]), null);
+  assert.equal(overallPassRate([run(0, 0)]), null); // only errors/skips: no pass rate
+  assert.equal(overallPassRate([run(1, 1), run(2, 0)]), 75);
+  assert.equal(overallPassRate([run(2, 1)]), 66.7); // 1 decimal, like the backend
 });

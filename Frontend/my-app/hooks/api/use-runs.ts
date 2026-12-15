@@ -1,6 +1,6 @@
 "use client";
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createRun, fetchResultFile, getRun, listWebsiteRuns, previewRun } from "@/lib/runs-api";
 import { useUserInfoStore } from "@/stores/user-info-store";
 
@@ -49,6 +49,23 @@ export function useWebsiteRuns(websiteId: number) {
     enabled: Boolean(accessToken) && websiteId > 0,
     // keep the history fresh while one of its runs is still going
     refetchInterval: (query) => (query.state.data?.some((r) => r.isActive) ? POLL_MS : false),
+  });
+}
+
+// The runs of several websites (dashboard). Same query key as useWebsiteRuns, so the cache is shared.
+export function useRunsOfWebsites(websiteIds: number[]) {
+  const accessToken = useUserInfoStore((s) => s.accessToken);
+  return useQueries({
+    queries: websiteIds.map((websiteId) => ({
+      queryKey: ["runs", "website", websiteId],
+      queryFn: ({ signal }: { signal: AbortSignal }) => listWebsiteRuns(accessToken ?? "", websiteId, signal),
+      enabled: Boolean(accessToken),
+    })),
+    combine: (results) => ({
+      runs: results.flatMap((r) => r.data ?? []),
+      isPending: results.some((r) => r.isPending),
+      isError: results.some((r) => r.isError),
+    }),
   });
 }
 
