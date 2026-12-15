@@ -236,3 +236,32 @@ def observe_links(db: Session, user: User, snapshot_id: int, element_ids: list[i
     db.commit()
 
     return {"destinations": new, "skipped": skipped}
+
+
+def add_requirement(db: Session, snapshot: Snapshot, text: str) -> dict:
+    """Append one confirmed requirement (e.g. a clarification answer).
+
+    Unlike set_scope this is allowed after test cases exist: it only adds
+    information, the selected elements and test type stay the same.
+    Does not commit; the caller does. Returns the existing requirement if the
+    same text is already there.
+    """
+    if snapshot.selected_element_ids is None:
+        raise AppError("Save the scope (elements, test type and goal) first")
+    requirements = json.loads(snapshot.confirmed_requirements or "[]")
+    for req in requirements:
+        if req["text"] == text:
+            return req
+    numbers = [int(r["id"][1:]) for r in requirements if r["id"][1:].isdigit()]
+    requirement = {"id": f"R{max(numbers, default=0) + 1}", "text": text}
+    requirements.append(requirement)
+    snapshot.confirmed_requirements = json.dumps(requirements)
+    return requirement
+
+
+def add_requirement_for_user(db: Session, user: User, snapshot_id: int, text: str) -> Snapshot:
+    snapshot = get_snapshot(db, user, snapshot_id)
+    add_requirement(db, snapshot, text)
+    db.commit()
+    db.refresh(snapshot)
+    return snapshot

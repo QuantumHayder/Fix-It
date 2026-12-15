@@ -106,3 +106,33 @@ export async function restoreVersion(accessToken: string, caseId: number) {
   if (!parsed.success) throw new Error("The server returned an invalid test case.");
   return parsed.data;
 }
+
+export type EditCaseInput = {
+  purpose: string;
+  steps: string[];
+  expectedResult: string;
+  gherkinCode: string;
+};
+
+// Saves the tester's changes to what the case tests as a new revision.
+// It changes the test's intent, so the case needs approval again.
+export async function editCase(accessToken: string, caseId: number, input: EditCaseInput) {
+  const steps = input.steps.map((s) => s.trim()).filter(Boolean);
+  if (input.purpose.trim().length < 3) throw new Error("The purpose needs at least 3 characters.");
+  if (steps.length === 0) throw new Error("Add at least one step.");
+  if (input.expectedResult.trim().length < 3) throw new Error("Describe the expected result.");
+  if (!input.gherkinCode.trim()) throw new Error("The Gherkin can't be empty.");
+  const body = await apiRequest("/test-cases/" + caseId, {
+    method: "PUT",
+    headers: authHeaders(accessToken),
+    body: JSON.stringify({
+      purpose: input.purpose.trim(),
+      steps,
+      expected_result: input.expectedResult.trim(),
+      gherkin_code: input.gherkinCode,
+    }),
+  });
+  const parsed = TestCaseSchema.safeParse(body);
+  if (!parsed.success) throw new Error("The server returned an invalid test case.");
+  return parsed.data;
+}

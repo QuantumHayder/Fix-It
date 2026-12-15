@@ -3,10 +3,12 @@
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useState } from "react";
+import ClarificationPanel from "@/components/chat/clarification-panel";
 import ModelSelector from "@/components/chat/model-selector";
 import LlmUsagePanel from "@/components/llm/llm-usage-panel";
 import RunApproval from "@/components/testing/run-approval";
 import TestCaseCard from "@/components/testing/test-case-card";
+import { useQuestions } from "@/hooks/api/use-chat";
 import { useSnapshot } from "@/hooks/api/use-snapshots";
 import {
   useGenerateCode,
@@ -46,6 +48,13 @@ function CaseReview({ snapshot }: { snapshot: SnapshotDetail }) {
   const casesQuery = useTestCases(snapshot.id);
   const generateMutation = useGenerateTestCases(snapshot.id);
   const reviewMutation = useReviewTestCase(snapshot.id);
+  const questionsQuery = useQuestions(snapshot.id);
+  const openQuestions = (questionsQuery.data ?? []).filter((q) => q.status === "open").length;
+  // the backend refuses approval while questions are open; the buttons say so up front
+  const approveBlockedReason =
+    openQuestions > 0
+      ? `Answer or skip the ${openQuestions} open question${openQuestions === 1 ? "" : "s"} above before approving.`
+      : null;
   const [model, setModel] = useState("");
 
   const inspectHref = `/websites/${snapshot.websiteId}/snapshots/${snapshot.id}/inspect`;
@@ -154,19 +163,27 @@ function CaseReview({ snapshot }: { snapshot: SnapshotDetail }) {
               )}
 
               {result.questions.length > 0 && (
-                <div className="rounded-xl border border-hero/10 px-4 py-3">
-                  <h3 className="font-semibold text-hero">Questions for you</h3>
-                  <p className="text-xs text-hero-muted">
-                    The page alone can&apos;t answer these. Decline cases that guess wrong and add the answer to your expected behaviour.
-                  </p>
-                  <ul className="mt-1 list-disc space-y-1 pl-5 text-hero-muted">
-                    {result.questions.map((q) => <li key={q}>{q}</li>)}
-                  </ul>
-                </div>
+                <p className="text-xs text-hero-muted">
+                  The model asked {result.questions.length} question{result.questions.length === 1 ? "" : "s"}: see
+                  &quot;Questions from the assistant&quot; below.
+                </p>
               )}
             </div>
           )}
         </section>
+      )}
+
+      <ClarificationPanel snapshotId={snapshot.id} />
+
+      {snapshot.requirements.length > 0 && (
+        <details className="rounded-3xl border border-hero/10 bg-white px-6 py-4 text-sm shadow-sm">
+          <summary className="cursor-pointer font-semibold text-hero">
+            Confirmed requirements ({snapshot.requirements.length})
+          </summary>
+          <ul className="mt-2 space-y-1 text-hero-muted">
+            {snapshot.requirements.map((r) => <li key={r.id}><span className="font-medium text-hero">{r.id}</span> {r.text}</li>)}
+          </ul>
+        </details>
       )}
 
       <section aria-labelledby="cases-heading" className="space-y-4">
@@ -224,6 +241,7 @@ function CaseReview({ snapshot }: { snapshot: SnapshotDetail }) {
               model={model}
               nameOf={nameOf}
               pending={reviewMutation.isPending}
+              approveBlockedReason={approveBlockedReason}
               onDecide={(decision) => reviewMutation.mutate({ caseId: testCase.id, decision })}
             />
           ))

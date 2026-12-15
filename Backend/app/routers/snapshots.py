@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 from app.db.session import get_db
 from app.models.user import User
 from app.routers.dependencies import get_current_user
+from app.schemas.chat import AddRequirementRequest
 from app.schemas.snapshot import (
     InspectRequest,
     ObserveLinksRequest,
@@ -81,3 +82,15 @@ def observe_links(
 ):
     """Opens each selected link's page in the visible browser (blocking, like inspection)."""
     return inspection_service.observe_links(db, current_user, snapshot_id, data.element_ids)
+
+
+
+@router.post("/snapshots/{snapshot_id}/requirements", response_model=SnapshotDetail)
+def add_requirement(
+    snapshot_id: int,
+    data: AddRequirementRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Add one confirmed requirement. Unlike the scope, this works after test cases exist."""
+    return inspection_service.add_requirement_for_user(db, current_user, snapshot_id, data.text)

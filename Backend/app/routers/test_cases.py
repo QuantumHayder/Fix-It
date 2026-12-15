@@ -9,6 +9,7 @@ from app.schemas.test_case import (
     GenerateCasesResponse,
     GenerateCodeRequest,
     GenerateCodeResponse,
+    EditCaseRequest,
     TestCaseResponse,
     TestCaseVersion,
     UpdateCodeRequest,
@@ -113,3 +114,15 @@ def restore_version(
 ):
     """Copy this older revision into a new latest revision."""
     return test_case_service.restore_version(db, current_user, case_id)
+
+
+
+@router.put("/test-cases/{case_id}", response_model=TestCaseResponse)
+def edit_test_case(
+    case_id: int,
+    data: EditCaseRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Save the tester's changes as a new revision; it needs approval again."""
+    return test_case_service.edit_case(db, current_user, case_id, data)

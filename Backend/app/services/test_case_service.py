@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from app.core.clock import utc_now_iso
 from app.core.config import settings
 from app.codegen.validation import then_steps, validate_code
+from behave.parser import ParserError, parse_feature
 from app.core.exceptions import AppError, ConflictError, LLMError, NotFoundError
 from app.llm import client as llm_client
 from app.llm.guidelines import load_guidelines
@@ -15,7 +16,7 @@ from app.llm.prompt_builder import build_case_messages
 from app.llm.schemas import GeneratedCase, GeneratedCases
 from app.models.test_case import TestCase
 from app.models.user import User
-from app.services import inspection_service
+from app.services import chat_service, inspection_service
 from app.services.llm_service import record_call
 
 # smoke tests stay few and short (see guidelines/smoke.md)
@@ -164,6 +165,9 @@ def generate_cases(db: Session, user: User, snapshot_id: int, model_name: str | 
     if answer is None:
         raise LLMError(f"Model call failed: {call.error_message}")
 
+    # keep the questions, so the tester can answer them (they block approval while open)
+    chat_service.save_questions(db, snapshot, answer.questions_for_tester, call)
+
     warnings = []
     if len(answer.cases) > max_cases:
         warnings.append(f"The model proposed {len(answer.cases)} cases; kept the first {max_cases}.")
@@ -250,6 +254,12 @@ def new_revision(db: Session, case: TestCase, **changes) -> TestCase:
 def approve_case(db: Session, user: User, case_id: int) -> dict:
     """Gate 1: the tester accepts this exact revision for code generation."""
     case = get_latest_case(db, user, case_id)
+    open_count = chat_service.open_question_count(db, case.snapshot_id)
+    if open_count:
+        raise ConflictError(
+            f"Answer or skip the {open_count} open question{'s' if open_count > 1 else ''} "
+            "from the assistant before approving: the expected behaviour must be confirmed, not guessed"
+        )
     case.approved_at = utc_now_iso()
     case.declined_at = None
     db.commit()
@@ -375,6 +385,43 @@ def restore_version(db: Session, user: User, case_id: int) -> dict:
     if not same_intent:
         revision.approved_at = None
         revision.declined_at = None
+    db.commit()
+    db.refresh(revision)
+    return to_response(revision)
+
+
+# ---------- editing what a case tests ----------
+
+def edit_case(db: Session, user: User, case_id: int, data) -> dict:
+    """The tester's own changes to purpose, steps, expected result and Gherkin.
+
+    This changes what the case tests, so the new revision needs approval
+    again (Gate 1). Existing code is kept: its checks show if it no longer
+    fits the new Gherkin, and "Regenerate code" writes new steps.
+    """
+    case = get_latest_case(db, user, case_id)
+    steps_json = json.dumps(data.steps)
+    if (data.purpose == case.purpose and steps_json == case.steps
+            and data.expected_result == case.expected_result and data.gherkin_code == case.gherkin_code):
+        return to_response(case)  # nothing changed, no new version
+
+    problems = check_gherkin(data.gherkin_code)
+    try:
+        parse_feature(data.gherkin_code)
+    except ParserError as e:
+        problems.append(str(e).splitlines()[0])
+    if problems:
+        raise AppError("The Gherkin " + ", ".join(problems))
+
+    revision = new_revision(
+        db, case,
+        purpose=data.purpose,
+        steps=steps_json,
+        expected_result=data.expected_result,
+        gherkin_code=data.gherkin_code,
+    )
+    revision.approved_at = None
+    revision.declined_at = None
     db.commit()
     db.refresh(revision)
     return to_response(revision)

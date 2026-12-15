@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { useObserveLinks } from "@/hooks/api/use-snapshots";
+import { useAddRequirement, useObserveLinks } from "@/hooks/api/use-snapshots";
 import type { SnapshotDetail } from "@/lib/snapshots";
 
 type Props = {
@@ -16,6 +16,8 @@ type Props = {
 // describe CORRECT behaviour; only those become requirements.
 export default function LinkDestinations({ snapshot, selectedIds, requirementsText, onAddRequirements }: Props) {
   const observeMutation = useObserveLinks(snapshot.id);
+  // once the scope is saved, ticked facts are saved right away (this also works after test cases exist)
+  const addMutation = useAddRequirement(snapshot.id);
   const [checked, setChecked] = useState<number[]>([]);
   const [added, setAdded] = useState(0);
 
@@ -31,11 +33,19 @@ export default function LinkDestinations({ snapshot, selectedIds, requirementsTe
     setChecked((ids) => (ids.includes(elementId) ? ids.filter((id) => id !== elementId) : [...ids, elementId]));
   }
 
-  function addChecked() {
+  async function addChecked() {
     const lines = destinations
       .filter((d) => checked.includes(d.elementId) && d.suggestedRequirement)
       .map((d) => d.suggestedRequirement as string)
       .filter((line) => !currentLines.has(line));
+    if (snapshot.hasScope) {
+      try {
+        for (const line of lines) await addMutation.mutateAsync(line);
+      } catch {
+        return; // the error is shown below the button
+      }
+    }
+    // also show them in the requirements box, so a later "Save scope" keeps them
     onAddRequirements(lines);
     setAdded(lines.length);
     setChecked([]);
@@ -128,15 +138,21 @@ export default function LinkDestinations({ snapshot, selectedIds, requirementsTe
 
           <button
             type="button"
-            disabled={checked.length === 0}
+            disabled={checked.length === 0 || addMutation.isPending}
             onClick={addChecked}
             className="site-link rounded-full border border-hero/20 px-5 py-2 text-sm font-medium text-hero hover:bg-hero/5 disabled:cursor-not-allowed disabled:opacity-50"
           >
-            Add {checked.length} ticked to requirements
+            {addMutation.isPending ? "Saving…" : `Add ${checked.length} ticked to requirements`}
           </button>
+          {addMutation.error && (
+            <p role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
+              {addMutation.error.message}
+            </p>
+          )}
           {added > 0 && (
             <p role="status" className="text-sm text-green-800">
-              Added {added} requirement{added === 1 ? "" : "s"}. Click &quot;Save scope&quot; to keep them.
+              Added {added} requirement{added === 1 ? "" : "s"}.{" "}
+              {snapshot.hasScope ? "They are saved." : "Click \"Save scope\" to keep them."}
             </p>
           )}
         </div>

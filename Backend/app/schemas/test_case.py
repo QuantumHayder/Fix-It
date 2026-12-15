@@ -27,6 +27,30 @@ class UpdateCodeRequest(BaseModel):
     python_code: str = Field(min_length=1, max_length=50000)
 
 
+class EditCaseRequest(BaseModel):
+    """The tester's own changes to what a case tests. Saved as a new revision
+    that needs approval again (Gate 1)."""
+    purpose: str = Field(min_length=3, max_length=300)
+    steps: list[str] = Field(min_length=1, max_length=30)
+    expected_result: str = Field(min_length=3, max_length=2000)
+    gherkin_code: str = Field(min_length=1, max_length=20000)
+
+    @field_validator("purpose", "expected_result", "gherkin_code")
+    @classmethod
+    def strip_text(cls, v: str) -> str:
+        return v.strip()
+
+    @field_validator("steps")
+    @classmethod
+    def clean_steps(cls, v: list[str]) -> list[str]:
+        steps = [s.strip() for s in v if s.strip()]
+        if not steps:
+            raise ValueError("Add at least one step")
+        if any(len(s) > 500 for s in steps):
+            raise ValueError("A step can be at most 500 characters")
+        return steps
+
+
 # ---------- responses ----------
 
 class CodeValidation(BaseModel):

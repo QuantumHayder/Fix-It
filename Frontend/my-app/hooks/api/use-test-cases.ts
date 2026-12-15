@@ -2,6 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import {
+  editCase,
   generateCode,
   generateTestCases,
   getVersionDiff,
@@ -12,6 +13,7 @@ import {
   updateCode,
 } from "@/lib/test-cases-api";
 import type { TestCase } from "@/lib/test-cases";
+import type { EditCaseInput } from "@/lib/test-cases-api";
 import { useUserInfoStore } from "@/stores/user-info-store";
 
 // Query key: ["test-cases", snapshotId] -> latest revision of every case of one snapshot
@@ -37,7 +39,11 @@ export function useGenerateTestCases(snapshotId: number) {
   const accessToken = useUserInfoStore((s) => s.accessToken);
   return useMutation({
     mutationFn: (model: string | null) => generateTestCases(accessToken ?? "", snapshotId, model),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["test-cases", snapshotId] }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["test-cases", snapshotId] });
+      // the model may have asked new questions
+      queryClient.invalidateQueries({ queryKey: ["questions", snapshotId] });
+    },
     // the backend logs failed calls too, so refresh the usage table either way
     onSettled: () => queryClient.invalidateQueries({ queryKey: ["llm-usage", snapshotId] }),
     retry: false, // never run the model twice by accident
@@ -106,6 +112,16 @@ export function useRestoreVersion(snapshotId: number) {
   return useMutation({
     mutationFn: (caseId: number) => restoreVersion(accessToken ?? "", caseId),
     onSuccess: (restored) => replaceCase(queryClient, snapshotId, restored),
+    retry: false,
+  });
+}
+
+export function useEditCase(snapshotId: number) {
+  const queryClient = useQueryClient();
+  const accessToken = useUserInfoStore((s) => s.accessToken);
+  return useMutation({
+    mutationFn: (input: EditCaseInput & { caseId: number }) => editCase(accessToken ?? "", input.caseId, input),
+    onSuccess: (updated) => replaceCase(queryClient, snapshotId, updated),
     retry: false,
   });
 }

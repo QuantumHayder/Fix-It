@@ -3,6 +3,7 @@ import { afterEach, beforeEach, test } from "node:test";
 import { ApiError } from "../lib/api-client";
 import { countByStatus, TestCaseListSchema } from "../lib/test-cases";
 import {
+  editCase,
   generateCode,
   generateTestCases,
   getVersionDiff,
@@ -267,4 +268,44 @@ test("restoring the latest version keeps the backend's 409 message", async () =>
     assert.equal(error.message, "This is already the latest version");
     return true;
   });
+});
+
+
+// ---------- editing a case ----------
+
+test("editCase sends cleaned steps and returns the new revision waiting for review", async () => {
+  globalThis.fetch = async (url, options) => {
+    assert.equal(url, API_URL + "/test-cases/1");
+    assert.equal(options?.method, "PUT");
+    assert.deepEqual(JSON.parse(String(options?.body)), {
+      purpose: "Log in",
+      steps: ["Fill Email", "Click Log in"],
+      expected_result: "The URL is /dashboard",
+      gherkin_code: apiCase.gherkin_code,
+    });
+    return Response.json({ ...apiCase, id: 2, version_no: 2, status: "proposed" });
+  };
+  const edited = await editCase("test-token", 1, {
+    purpose: " Log in ",
+    steps: ["Fill Email", "  ", "Click Log in "],
+    expectedResult: "The URL is /dashboard",
+    gherkinCode: apiCase.gherkin_code,
+  });
+  assert.equal(edited.versionNo, 2);
+  assert.equal(edited.status, "proposed");
+});
+
+test("editCase needs at least one step", async () => {
+  await assert.rejects(
+    editCase("test-token", 1, { purpose: "Log in", steps: [" "], expectedResult: "Works", gherkinCode: "Feature: x" }),
+    /at least one step/
+  );
+});
+
+test("an invalid Gherkin keeps the backend's 400 message", async () => {
+  globalThis.fetch = async () => Response.json({ detail: "The Gherkin has no 'Then' step" }, { status: 400 });
+  await assert.rejects(
+    editCase("test-token", 1, { purpose: "Log in", steps: ["a"], expectedResult: "Works", gherkinCode: "Feature: x" }),
+    /has no 'Then' step/
+  );
 });

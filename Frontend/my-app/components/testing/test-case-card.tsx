@@ -1,6 +1,8 @@
 "use client";
 
+import { useState } from "react";
 import ApprovalControls from "@/components/testing/approval-controls";
+import CaseEditForm from "@/components/testing/case-edit-form";
 import CodeReviewPanel from "@/components/testing/code-review-panel";
 import VersionHistory from "@/components/testing/version-history";
 import { useGenerateCode } from "@/hooks/api/use-test-cases";
@@ -21,11 +23,14 @@ type Props = {
   nameOf: (elementId: number) => string;
   onDecide: (decision: "approve" | "decline") => void;
   pending: boolean;
+  approveBlockedReason: string | null; // e.g. open questions from the assistant
 };
 
-export default function TestCaseCard({ testCase, number, snapshotId, model, nameOf, onDecide, pending }: Props) {
+export default function TestCaseCard(props: Props) {
+  const { testCase, number, snapshotId, model, nameOf, onDecide, pending, approveBlockedReason } = props;
+  const [editing, setEditing] = useState(false);
   const status = STATUS_STYLE[testCase.status];
-  const showCode = testCase.status === "approved";
+  const showCode = testCase.status === "approved" && !editing;
 
   return (
     <article
@@ -47,6 +52,9 @@ export default function TestCaseCard({ testCase, number, snapshotId, model, name
         Version {testCase.versionNo} · uses {testCase.elementIds.map(nameOf).join(", ")}
       </p>
 
+      {editing ? (
+        <CaseEditForm testCase={testCase} snapshotId={snapshotId} onClose={() => setEditing(false)} />
+      ) : (
       <div className="mt-4 grid gap-6 lg:grid-cols-2">
         <div className="space-y-4 text-sm text-hero">
           <div>
@@ -71,10 +79,19 @@ export default function TestCaseCard({ testCase, number, snapshotId, model, name
           </div>
         )}
       </div>
+      )}
 
-      <div className="mt-5">
-        <ApprovalControls status={testCase.status} onDecide={onDecide} pending={pending} />
-      </div>
+      {!editing && (
+        <div className="mt-5">
+          <ApprovalControls
+            status={testCase.status}
+            onDecide={onDecide}
+            onEdit={() => setEditing(true)}
+            pending={pending}
+            approveBlockedReason={approveBlockedReason}
+          />
+        </div>
+      )}
 
       {showCode && <CodeSection testCase={testCase} snapshotId={snapshotId} model={model} />}
 

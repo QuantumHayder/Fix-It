@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, test } from "node:test";
 import { ApiError } from "../lib/api-client";
-import { getSnapshot, inspectWebsite, listSnapshots, observeLinks, setScope } from "../lib/snapshots-api";
+import { addRequirement, getSnapshot, inspectWebsite, listSnapshots, observeLinks, setScope } from "../lib/snapshots-api";
 
 const API_URL = "http://localhost:8000";
 const originalFetch = globalThis.fetch;
@@ -230,4 +230,15 @@ test("observing while the browser is busy keeps the backend's 409 message", asyn
     assert.equal(error.status, 409);
     return true;
   });
+});
+
+
+test("addRequirement posts the trimmed text and returns the updated snapshot", async () => {
+  globalThis.fetch = async (url, options) => {
+    assert.equal(url, API_URL + "/snapshots/7/requirements");
+    assert.deepEqual(JSON.parse(String(options?.body)), { text: "The Cart link opens /view_cart" });
+    return Response.json({ ...apiDetail, confirmed_requirements: [{ id: "R1", text: "The Cart link opens /view_cart" }] });
+  };
+  const snapshot = await addRequirement("test-token", 7, "  The Cart link opens /view_cart ");
+  assert.equal(snapshot.requirements[0].id, "R1");
 });

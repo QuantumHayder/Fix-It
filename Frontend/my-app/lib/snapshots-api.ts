@@ -65,3 +65,16 @@ export async function observeLinks(accessToken: string, snapshotId: number, elem
   if (!parsed.success) throw new Error("The server returned invalid link destinations.");
   return parsed.data;
 }
+
+// Adds one confirmed requirement. Works after test cases exist (the scope itself is locked then).
+export async function addRequirement(accessToken: string, snapshotId: number, text: string) {
+  if (text.trim().length < 3) throw new Error("The requirement needs at least 3 characters.");
+  const body = await apiRequest("/snapshots/" + snapshotId + "/requirements", {
+    method: "POST",
+    headers: authHeaders(accessToken),
+    body: JSON.stringify({ text: text.trim() }),
+  });
+  const parsed = SnapshotDetailSchema.safeParse(body);
+  if (!parsed.success) throw new Error("The server returned an invalid inspection result.");
+  return parsed.data;
+}
